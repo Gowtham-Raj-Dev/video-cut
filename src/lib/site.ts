@@ -61,6 +61,7 @@ export const FOOTER_LINKS = {
     { label: "Insta Downloader", href: "https://downloader.codelove.in" },
     { label: "Free 3D Models", href: "https://models.codelove.in" },
     { label: "Free 3D Games", href: "https://games.codelove.in" },
+    { label: "Webly (Analytics & SEO)", href: "https://webly.codelove.in" },
   ],
   Legal: [
     { label: "Privacy Policy", href: "/privacy/" },
@@ -80,5 +81,6 @@ export const NETWORK_LINKS: readonly { label: string; href: string; title?: stri
   { label: "Free AI Video Maker", href: "https://videomaker.codelove.in", title: "Free AI video maker: script to talking cartoon or text video" },
   { label: "Free YouTube Automation", href: "https://utubeflow.codelove.in", title: "Bulk upload & schedule YouTube videos" },
   { label: "Free Java Games", href: "https://javaplay.codelove.in", title: "Play old Java J2ME phone games" },
+  { label: "Webly", href: "https://webly.codelove.in", title: "Website analytics, deep SEO audit & automated problem fixes" },
 ];
 
