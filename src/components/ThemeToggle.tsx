@@ -18,23 +18,21 @@ export function ThemeToggle() {
 
   const isDark = resolvedTheme === "dark";
 
+  const flip = () => {
+    const next = isDark ? "light" : "dark";
+    setTheme(next);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next === "dark" ? "#000000" : "#ffffff");
+  };
+
   return (
     <button
-      onClick={() => setTheme(isDark ? "light" : "dark")}
-      className="btn btn-ghost w-9 h-9 p-0 relative overflow-hidden"
-      aria-label="Toggle dark/light mode"
-      title={`Switch to ${isDark ? "light" : "dark"} mode`}
+      type="button"
+      onClick={flip}
+      className="inline-grid place-items-center w-9 h-9 rounded-xl border border-[color:var(--border)] bg-[color:var(--card-alt)] text-[color:var(--muted)] hover:text-[color:var(--fg)] hover:border-[color:var(--border-strong)] transition-colors"
+      aria-label={isDark ? "Switch to light theme" : "Switch to night theme"}
+      title={isDark ? "Switch to Light theme" : "Switch to Night theme (Pure black)"}
     >
-      <Sun
-        className={`w-4 h-4 absolute transition-all duration-500 ${
-          isDark ? "rotate-0 scale-100 opacity-100" : "rotate-90 scale-0 opacity-0"
-        }`}
-      />
-      <Moon
-        className={`w-4 h-4 absolute transition-all duration-500 ${
-          isDark ? "-rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100"
-        }`}
-      />
+      {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
     </button>
   );
 }

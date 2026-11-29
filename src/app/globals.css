@@ -32,29 +32,30 @@
 }
 
 .dark {
-  --bg: #07080c;
-  --bg-alt: #0b0d13;
-  --fg: #eef0f7;
-  --muted: #949bb0;
-  --subtle: #6a7187;
-  --card: #0f1118;
-  --card-alt: #151822;
-  --border: #1d2130;
-  --border-strong: #2b3045;
-  --accent: 248 250 252;
-  --accent-fg: #07080c;
-  --ring: 129 140 248;
+  --bg: #000000;
+  --bg-alt: #080808;
+  --fg: #ffffff;
+  --muted: #a6a6a6;
+  --subtle: #737373;
+  --card: #0a0a0a;
+  --card-alt: #141414;
+  --border: #1f1f1f;
+  --border-strong: #2f2f2f;
+  --accent: 255 255 255;
+  --accent-fg: #000000;
+  --ring: 255 255 255;
   --brand: #7476ff;
   --brand-2: #a078ff;
-  --brand-fg: #aab4ff;
-  --brand-soft: rgba(116, 118, 255, 0.1);
+  --brand-fg: #c4c6ff;
+  --brand-soft: rgba(116, 118, 255, 0.12);
   --brand-line: rgba(116, 118, 255, 0.45);
-  --brand-glow: rgba(116, 118, 255, 0.3);
-  --monitor: #050608;
-  --monitor-line: rgba(255, 255, 255, 0.03);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px -14px rgba(0, 0, 0, 0.6);
-  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.4), 0 30px 60px -24px rgba(0, 0, 0, 0.75);
+  --brand-glow: rgba(116, 118, 255, 0.28);
+  --monitor: #000000;
+  --monitor-line: rgba(255, 255, 255, 0.05);
+  --shadow-sm: none;
+  --shadow-md: 0 10px 30px -14px rgba(0, 0, 0, 0.9);
+  --shadow-lg: 0 30px 60px -24px rgba(0, 0, 0, 0.95);
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -463,6 +464,12 @@ input[type="range"]:active::-webkit-slider-thumb {
     linear-gradient(90deg, var(--monitor-line) 1px, transparent 1px);
   background-size: auto, 24px 24px, 24px 24px;
 }
+.dark .monitor {
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.03), transparent 60%),
+    linear-gradient(var(--monitor-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--monitor-line) 1px, transparent 1px);
+}
 
 /* Timeline */
 .timeline-seg {
@@ -667,26 +674,26 @@ html[data-embed] .ed-theme {
   --brand-line: rgba(5, 150, 105, 0.35);
   --brand-glow: rgba(5, 150, 105, 0.22);
 }
-/* Dark studio: follows the site toggle (and UTubeFlow's theme when embedded). */
+/* Dark studio: pure black (#000000) without blue tint (and UTubeFlow's theme when embedded). */
 html.dark .ed-theme {
-  --bg: #07080c;
-  --bg-alt: #0b0d13;
-  --fg: #eef0f7;
-  --muted: #9aa1b5;
-  --subtle: #6a7187;
-  --card: #10121a;
-  --card-alt: #171a25;
-  --border: #222636;
-  --border-strong: #31374d;
+  --bg: #000000;
+  --bg-alt: #080808;
+  --fg: #ffffff;
+  --muted: #a6a6a6;
+  --subtle: #737373;
+  --card: #0a0a0a;
+  --card-alt: #141414;
+  --border: #1f1f1f;
+  --border-strong: #2f2f2f;
   --brand: #7476ff;
   --brand-2: #a078ff;
-  --brand-fg: #b3bcff;
+  --brand-fg: #c4c6ff;
   --brand-soft: rgba(116, 118, 255, 0.12);
   --brand-line: rgba(116, 118, 255, 0.45);
-  --brand-glow: rgba(116, 118, 255, 0.3);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px -14px rgba(0, 0, 0, 0.6);
-  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.45), 0 30px 60px -24px rgba(0, 0, 0, 0.8);
+  --brand-glow: rgba(116, 118, 255, 0.28);
+  --shadow-sm: none;
+  --shadow-md: 0 10px 30px -14px rgba(0, 0, 0, 0.9);
+  --shadow-lg: 0 30px 60px -24px rgba(0, 0, 0, 0.95);
   color-scheme: dark;
 }
 html[data-embed].dark .ed-theme {
@@ -705,8 +712,8 @@ html[data-embed].dark .ed-theme {
   background-size: 18px 18px;
 }
 html.dark .editor-shell {
-  background-color: #090a10;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-color: #000000;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
 }
 
 /* /cutter/ is a full-screen app: never show the site header / footer behind it (no "home page" flash on refresh). */

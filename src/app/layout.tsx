@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Bricolage_Grotesque } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
+import AdSenseScript from "@/components/AdSenseScript";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -130,35 +132,17 @@ export default function RootLayout({
     >
       <head>
         <link rel="sitemap" type="application/xml" href="https://videocut.codelove.in/sitemap.xml" />
-        {/* Google AdSense — rendered only while a publisher ID is set in src/lib/adsense.ts */}
-        {ADSENSE_CLIENT ? (
-          <>
-            <meta name="google-adsense-account" content={ADSENSE_CLIENT} />
-            <script
-              async
-              src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}`}
-              crossOrigin="anonymous"
-            />
-          </>
-        ) : null}
-        {/* Google Analytics 4 */}
-        <script async src="https://www.googletagmanager.com/gtag/js?id=G-65L0LB1CJT" />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              window.dataLayer = window.dataLayer || [];
-              function gtag(){dataLayer.push(arguments);}
-              gtag('js', new Date());
-              gtag('config', 'G-65L0LB1CJT');
-            `,
-          }}
-        />
+        {ADSENSE_CLIENT ? <meta name="google-adsense-account" content={ADSENSE_CLIENT} /> : null}
         {/* Embedded in UTubeFlow? Mark <html data-embed> before paint so the site chrome is hidden without a flash. */}
         <script dangerouslySetInnerHTML={{ __html: EMBED_BOOT_SCRIPT }} />
-        {/* CodeLove Analytics (admin.codelove.in) */}
-        <script defer src="https://admin.codelove.in/t.js" />
       </head>
       <body className="min-h-screen flex flex-col font-sans bg-[color:var(--bg)] text-[color:var(--fg)]">
+        <Script src="https://www.googletagmanager.com/gtag/js?id=G-65L0LB1CJT" strategy="afterInteractive" />
+        <Script id="ga4-init" strategy="afterInteractive">
+          {`window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-65L0LB1CJT');`}
+        </Script>
+        <Script src="https://admin.codelove.in/t.js" strategy="afterInteractive" />
+        {ADSENSE_CLIENT ? <AdSenseScript client={ADSENSE_CLIENT} /> : null}
         <JsonLd data={siteJsonLd()} />
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
           <a
