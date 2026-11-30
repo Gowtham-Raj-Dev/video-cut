@@ -29,8 +29,8 @@ export const NAV_LINKS = [
   { label: "Shorts Cutter", href: "/video-shorts-cutter/" },
   { label: "UTubeFlow", href: "/#utubeflow" },
   { label: "Features", href: "/#features" },
-
   { label: "FAQ", href: "/#faq" },
+  { label: "Community", href: "/community/" },
 ] as const;
 
 /** Sibling video tools, shown in the footer's "More video tools" column. */
@@ -52,6 +52,7 @@ export const FOOTER_LINKS = {
     { label: "Features", href: "/#features" },
     { label: "How It Works", href: "/#how-it-works" },
     { label: "FAQ", href: "/#faq" },
+    { label: "Community Messages", href: "/community/" },
   ],
   Network: [
     { label: "CodeLove Main", href: "https://codelove.in" },

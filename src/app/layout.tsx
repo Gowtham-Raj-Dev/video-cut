@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Bricolage_Grotesque } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import AdSenseScript from "@/components/AdSenseScript";
+import RouteScrollReset from "@/components/RouteScrollReset";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -145,6 +146,7 @@ export default function RootLayout({
         {ADSENSE_CLIENT ? <AdSenseScript client={ADSENSE_CLIENT} /> : null}
         <JsonLd data={siteJsonLd()} />
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
+          <RouteScrollReset />
           <a
             href="#main"
             className="site-chrome sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-[color:var(--fg)] focus:px-4 focus:py-2 focus:text-[color:var(--bg)]"
