@@ -7,6 +7,7 @@ import JSZip from "jszip";
 import {
   ArrowLeft,
   AudioLines,
+  Captions,
   Check,
   ChevronsLeft,
   CircleAlert,
@@ -14,6 +15,7 @@ import {
   CloudUpload,
   Download,
   Film,
+  Flame,
   FlipHorizontal2,
   FlipVertical2,
   FolderArchive,
@@ -30,17 +32,20 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  ScanFace,
   Scissors,
   Send,
   ShieldCheck,
   SkipBack,
   SkipForward,
   Smartphone,
+  Sparkles,
   Trash2,
   Type,
   Undo2,
   Volume2,
   VolumeX,
+  Wand2,
   X,
   Zap,
 } from "lucide-react";
@@ -53,6 +58,7 @@ import {
   Seg,
   TextLayer,
   TextStyle,
+  activeCaptionAt,
   cancelExport,
   defaultEdit,
   drawFrame,
@@ -69,7 +75,10 @@ import {
   textLayout,
   textVisible,
 } from "@/lib/editor";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { CaptionsPanel } from "@/components/CaptionsPanel";
+import { WhisperModelId, autoTranscribeVideo, extractMonoAudio16k } from "@/lib/ai-transcribe";
+import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
+import { CaptionStyle, SubtitleCue, captionBounds, exportSrt } from "@/lib/subtitles";
 import { EmbedClip, UTUBEFLOW_TAB, UTUBEFLOW_URL, isAllowedParent, isEmbedRequested } from "@/lib/embed";
 import { AudioTrackInfo, parseMediaMetadata } from "@/lib/audio-detector";
 import { extractAudioPreview } from "@/lib/ffmpeg-processor";
@@ -78,15 +87,16 @@ import { extractAudioPreview } from "@/lib/ffmpeg-processor";
 const SHOW_LOCAL_SAMPLE = process.env.NODE_ENV !== "production";
 const LOCAL_SAMPLE = "[Toonworld4all] Jackie Chan Adventures S01E01 Remastered 720p HEVC 10bit WEB-DL Multi Audio.mkv";
 
-type Tool = "video" | "parts" | "canvas" | "adjust" | "text" | "audio" | "speed";
+type Tool = "video" | "parts" | "captions" | "canvas" | "adjust" | "text" | "audio" | "speed";
 type Meta = { width: number; height: number; duration: number };
 type Kind = "short" | "video";
 type Result = { name: string; blob: Blob; url: string; title: string; description: string; index: number; duration: number; lossless: boolean };
 
 const TOOLS: { id: Tool; label: string; title: string; icon: typeof Film }[] = [
   { id: "video", label: "Video", title: "Your video", icon: Film },
-  { id: "parts", label: "Split", title: "Split into parts", icon: Scissors },
-  { id: "canvas", label: "Frame", title: "Frame & size", icon: Smartphone },
+  { id: "parts", label: "Clips", title: "AI Clips & Split", icon: Scissors },
+  { id: "captions", label: "Captions", title: "AI Captions & Fonts", icon: Captions },
+  { id: "canvas", label: "Frame", title: "Frame & Auto-Reframe", icon: Smartphone },
   { id: "adjust", label: "Color", title: "Looks & color", icon: Palette },
   { id: "text", label: "Text", title: "Text & labels", icon: Type },
   { id: "audio", label: "Audio", title: "Sound & music", icon: Music },
@@ -233,9 +243,19 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
     setEmbedded(isEmbedRequested());
   }, []);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [splitMode, setSplitMode] = useState<"equal" | "every" | "manual">("every");
+  const [splitMode, setSplitMode] = useState<"ai" | "every" | "equal" | "manual">("every");
   const [equalCount, setEqualCount] = useState(2);
   const [everyLen, setEveryLen] = useState(30);
+  const [viralLen, setViralLen] = useState(30);
+  const [transcribing, setTranscribing] = useState(false);
+  const [aiStatus, setAiStatus] = useState("");
+  const [aiProgress, setAiProgress] = useState(0);
+  const [aiError, setAiError] = useState("");
+  const [findingClips, setFindingClips] = useState(false);
+  const [reframing, setReframing] = useState(false);
+  const audioSamplesRef = useRef<Float32Array | undefined>(undefined);
+  const toolRef = useRef<Tool>(tool);
+  toolRef.current = tool;
   const [titlePattern, setTitlePattern] = useState("{name} - Part {n}");
   const [selSeg, setSelSeg] = useState<string | null>(null);
   const [selText, setSelText] = useState<string | null>(null);
@@ -284,7 +304,14 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
   const playheadRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
   const lastTimeSet = useRef(0);
-  const dragRef = useRef<null | { kind: "scrub" } | { kind: "handle"; id: string; edge: "start" | "end" } | { kind: "text"; id: string; dx: number; dy: number } | { kind: "tap" }>(null);
+  const dragRef = useRef<
+    | null
+    | { kind: "scrub" }
+    | { kind: "handle"; id: string; edge: "start" | "end" }
+    | { kind: "text"; id: string; dx: number; dy: number }
+    | { kind: "caption"; dx: number; dy: number }
+    | { kind: "tap" }
+  >(null);
 
   // ---------- Edit state ----------
 
@@ -457,6 +484,10 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       setResults([]);
       setPhase("idle");
       setSentNote("");
+      setAiError("");
+      setAiStatus("");
+      setAiProgress(0);
+      audioSamplesRef.current = undefined;
       setTool("parts");
       setSingleTitle(niceName(f).slice(0, 100));
 
@@ -670,6 +701,20 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       ctx.strokeStyle = "#5b5cf0";
       ctx.strokeRect(L.left - 4, L.top - 4, L.w + 8, L.h + 8);
       ctx.restore();
+    } else if (toolRef.current === "captions" && v.paused) {
+      const cap = activeCaptionAt(e, tOut);
+      if (cap) {
+        const B = captionBounds(ctx, W, H, cap.cue, e.captionStyle, cap.activeWordIdx);
+        ctx.save();
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.strokeRect(B.left - 4, B.top - 4, B.w + 8, B.h + 8);
+        ctx.lineDashOffset = 5;
+        ctx.strokeStyle = "#7c3aed";
+        ctx.strokeRect(B.left - 4, B.top - 4, B.w + 8, B.h + 8);
+        ctx.restore();
+      }
     }
   }, []);
 
@@ -966,6 +1011,13 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       const L = textLayout(ctx, c.width, c.height, t, n);
       return p.x >= L.left - 6 && p.x <= L.left + L.w + 6 && p.y >= L.top - 6 && p.y <= L.top + L.h + 6;
     });
+    const cap = !hit ? activeCaptionAt(e, tOut) : null;
+    const capHit = cap
+      ? (() => {
+          const B = captionBounds(ctx, c.width, c.height, cap.cue, e.captionStyle, cap.activeWordIdx);
+          return p.x >= B.left - 8 && p.x <= B.left + B.w + 8 && p.y >= B.top - 8 && p.y <= B.top + B.h + 8;
+        })()
+      : false;
     c.setPointerCapture?.(ev.pointerId);
     if (hit) {
       if (!v.paused) pause();
@@ -973,6 +1025,11 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       setPanelOpen(true);
       setSelText(hit.id);
       dragRef.current = { kind: "text", id: hit.id, dx: p.x / c.width - hit.x, dy: p.y / c.height - hit.y };
+    } else if (capHit) {
+      if (!v.paused) pause();
+      setTool("captions");
+      setPanelOpen(true);
+      dragRef.current = { kind: "caption", dx: p.x / c.width - e.captionStyle.x, dy: p.y / c.height - e.captionStyle.y };
     } else dragRef.current = { kind: "tap" };
   };
 
@@ -980,11 +1037,18 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
     const d = dragRef.current;
     const c = canvasRef.current;
     const e = editRef.current;
-    if (!d || d.kind !== "text" || !c || !e) return;
-    const p = canvasPoint(ev);
-    const x = clamp(p.x / c.width - d.dx, 0.02, 0.98);
-    const y = clamp(p.y / c.height - d.dy, 0.02, 0.98);
-    change({ ...e, texts: e.texts.map((t) => (t.id === d.id ? { ...t, x, y } : t)) }, `move-${d.id}`);
+    if (!d || !c || !e) return;
+    if (d.kind === "text") {
+      const p = canvasPoint(ev);
+      const x = clamp(p.x / c.width - d.dx, 0.02, 0.98);
+      const y = clamp(p.y / c.height - d.dy, 0.02, 0.98);
+      change({ ...e, texts: e.texts.map((t) => (t.id === d.id ? { ...t, x, y } : t)) }, `move-${d.id}`);
+    } else if (d.kind === "caption") {
+      const p = canvasPoint(ev);
+      const x = clamp(p.x / c.width - d.dx, 0.08, 0.92);
+      const y = clamp(p.y / c.height - d.dy, 0.08, 0.92);
+      change({ ...e, captionStyle: { ...e.captionStyle, x, y } }, "move-caption");
+    }
   };
 
   const onCanvasUp = () => {
@@ -1018,6 +1082,112 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
     },
     [change],
   );
+
+  // ---------- AI Auto-Captions, Viral Clips & Auto-Reframe ----------
+
+  const runTranscribe = useCallback(
+    async (opts: {
+      language: string;
+      modelId: WhisperModelId;
+      provider: "local" | "groq" | "openai";
+      apiKey: string;
+      task: "transcribe" | "translate";
+    }): Promise<SubtitleCue[] | null> => {
+      const e = editRef.current;
+      if (!file || !e) return null;
+      setTranscribing(true);
+      setAiError("");
+      setAiProgress(0);
+      setAiStatus("Starting AI audio reader…");
+      try {
+        const out = await autoTranscribeVideo({
+          file,
+          audioTrack: e.audioTrack,
+          language: opts.language,
+          modelId: opts.modelId,
+          provider: opts.provider,
+          apiKey: opts.apiKey,
+          task: opts.task,
+          maxWordsPerLine: e.captionStyle.maxWordsPerLine,
+          onStatus: setAiStatus,
+          onProgress: setAiProgress,
+        });
+        if (out.audioSamples) audioSamplesRef.current = out.audioSamples;
+        const latest = editRef.current ?? e;
+        change({
+          ...latest,
+          subtitles: out.cues,
+          captionStyle: { ...latest.captionStyle, enabled: true },
+        });
+        setAiStatus(`Done! ${out.cues.length} caption cues added.`);
+        return out.cues;
+      } catch (err: any) {
+        setAiError(err?.message || "Could not transcribe audio.");
+        return null;
+      } finally {
+        setTranscribing(false);
+      }
+    },
+    [file, change],
+  );
+
+  const runViralFinder = useCallback(
+    async (withTranscribe: boolean) => {
+      const e = editRef.current;
+      if (!file || !e || !meta) return;
+      setFindingClips(true);
+      setAiError("");
+      try {
+        let cues = e.subtitles;
+        if (withTranscribe && !cues.length) {
+          const generated = await runTranscribe({
+            language: "auto",
+            modelId: "Xenova/whisper-tiny",
+            provider: "local",
+            apiKey: "",
+            task: "transcribe",
+          });
+          if (generated) cues = generated;
+        }
+        if (!audioSamplesRef.current && !cues.length) {
+          audioSamplesRef.current = await extractMonoAudio16k(file, e.audioTrack, setAiStatus).catch(() => undefined);
+        }
+        const latest = editRef.current ?? e;
+        const clips = findViralClips(meta.duration, cues, audioSamplesRef.current, viralLen);
+        const segsNew = viralClipsToSegs(clips);
+        change({
+          ...latest,
+          segs: segsNew,
+          aspect: latest.aspect === "original" ? "9:16" : latest.aspect,
+        });
+        setSelSeg(segsNew[0]?.id ?? null);
+      } catch (err: any) {
+        setAiError(err?.message || "Could not analyze viral clips.");
+      } finally {
+        setFindingClips(false);
+      }
+    },
+    [file, meta, viralLen, change, runTranscribe],
+  );
+
+  const runAutoReframe = useCallback(async () => {
+    const v = videoRef.current;
+    const e = editRef.current;
+    if (!v || !e || noPreview) return;
+    setReframing(true);
+    try {
+      const resPan = await detectAutoReframePan(v);
+      change({
+        ...e,
+        aspect: e.aspect === "original" ? "9:16" : e.aspect,
+        fit: "fill",
+        panX: resPan.panX,
+        panY: resPan.panY,
+      });
+    } finally {
+      setReframing(false);
+    }
+  }, [change, noPreview]);
 
   // ---------- Keyboard ----------
 
@@ -1250,9 +1420,12 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
           vertical && (multi ? longest : total) > 180
             ? { ok: false, text: `${formatTime(multi ? longest : total)} long`, hint: "Shorts must be 3 minutes or less.", action: { label: "Split", run: () => openTool("parts") } }
             : { ok: true, text: multi ? `Longest part ${formatTime(longest)}` : `${formatTime(total)} long` },
+          edit.captionStyle.enabled && edit.subtitles.some((c) => c.text.trim())
+            ? { ok: true, text: `${edit.subtitles.length} AI caption cues`, hint: `${edit.captionStyle.font} · ${edit.captionStyle.preset}` }
+            : { ok: false, text: "No AI captions", hint: "Auto-read speech into Klap fonts.", action: { label: "Auto-read", run: () => openTool("captions") } },
           edit.texts.some((t) => t.text.trim())
             ? { ok: true, text: `${edit.texts.length} text layer${edit.texts.length === 1 ? "" : "s"}` }
-            : { ok: false, text: "No text", hint: multi ? "Add a “PART n” label." : "Add a title or caption.", action: { label: "Add", run: () => openTool("text") } },
+            : { ok: false, text: "No text label", hint: multi ? "Optional “PART n” label." : "Optional title overlay.", action: { label: "Add", run: () => openTool("text") } },
           edit.muted && !music
             ? { ok: false, text: "No sound", hint: "The original audio is muted.", action: { label: "Audio", run: () => openTool("audio") } }
             : { ok: true, text: activeTrack ? `${activeTrack.languageName} audio` : music ? (edit.muted ? "Music only" : "Sound + music") : "Original sound" },
@@ -1414,10 +1587,6 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                 </button>
                   </>
                 )}
-                {!embedded && <ThemeToggle />}
-                <span className="hidden xl:flex items-center gap-1.5 px-2 text-xs text-[color:var(--muted)]">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" /> Stays on this device
-                </span>
                 {!file ? (
                   <button onClick={() => fileInputRef.current?.click()} className="btn btn-primary h-9 px-4 text-[13px]">
                     <CloudUpload className="w-3.5 h-3.5" />
@@ -1494,11 +1663,11 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                     <ul className="space-y-2.5">
                       {(
                         [
+                          [Sparkles, "AI Auto-Read speech to animated captions"],
+                          [Flame, "AI Viral Clip Finder with 0–100 score"],
+                          [ScanFace, "Smart 9:16 speaker Auto-Reframe"],
                           [Scissors, "Split into Shorts or equal parts"],
-                          [Smartphone, "Resize to 9:16, 1:1, 4:5 or 16:9"],
-                          [Type, "Add text and “PART 1” labels"],
                           [Languages, "Keep Tamil, Hindi or Telugu audio"],
-                          [Music, "Add music, fades and speed"],
                           [FolderArchive, "Export every part as a ZIP"],
                         ] as const
                       ).map(([Icon, t]) => (
@@ -1589,20 +1758,60 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                   {tool === "parts" && (
                     <>
                       <Group title="How to split">
-                        <div className="segmented grid-cols-3">
-                          <div className="segmented-thumb" style={{ width: "calc(33.333% - 2.7px)", transform: `translateX(${["every", "equal", "manual"].indexOf(splitMode) * 100}%)` }} />
+                        <div className="segmented grid-cols-4">
+                          <div className="segmented-thumb" style={{ width: "calc(25% - 2px)", transform: `translateX(${["ai", "every", "equal", "manual"].indexOf(splitMode) * 100}%)` }} />
                           {(
                             [
+                              ["ai", "AI Viral"],
                               ["every", "Shorts"],
                               ["equal", "Equal"],
                               ["manual", "Manual"],
                             ] as const
                           ).map(([k, l]) => (
-                            <button key={k} type="button" data-active={splitMode === k} onClick={() => setSplitMode(k)} className="!py-1.5 !text-xs">
+                            <button key={k} type="button" data-active={splitMode === k} onClick={() => setSplitMode(k)} className="!py-1.5 !text-[11px] !px-1">
                               {l}
                             </button>
                           ))}
                         </div>
+
+                        {splitMode === "ai" && (
+                          <div className="space-y-3 rounded-2xl border border-[color:var(--brand-line)] bg-[color:var(--brand-soft)] p-3">
+                            <div className="flex items-center gap-2">
+                              <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+                              <span className="font-display text-xs font-bold text-[color:var(--fg)]">Klap AI Viral Clip Finder</span>
+                            </div>
+                            <p className="text-[11px] text-[color:var(--muted)] leading-relaxed">
+                              Detects high-energy hooks, sentence boundaries &amp; scores every clip 0–100, then frames to 9:16.
+                            </p>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {[15, 30, 45, 60].map((l) => (
+                                <button key={l} type="button" data-active={viralLen === l} onClick={() => setViralLen(l)} className="option py-1.5 text-center">
+                                  <span className="block font-display text-xs font-bold text-[color:var(--fg)]">{l}s</span>
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={findingClips || transcribing}
+                              onClick={() => runViralFinder(!edit.subtitles.length)}
+                              className="btn btn-primary h-9 w-full text-xs"
+                            >
+                              {findingClips || transcribing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                              {findingClips || transcribing ? aiStatus || "Analyzing…" : edit.subtitles.length ? "Find Viral Clips" : "Auto-Read + Find Viral Clips"}
+                            </button>
+                            {!edit.subtitles.length && (
+                              <button
+                                type="button"
+                                disabled={findingClips || transcribing}
+                                onClick={() => runViralFinder(false)}
+                                className="btn btn-secondary h-8 w-full text-[11px]"
+                              >
+                                <Zap className="w-3.5 h-3.5 text-amber-400" /> Quick Audio Energy Scan (Instant)
+                              </button>
+                            )}
+                            {aiError && <p className="text-[11px] text-rose-400">{aiError}</p>}
+                          </div>
+                        )}
 
                         {splitMode === "every" && (
                           <div className="space-y-3">
@@ -1689,6 +1898,11 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                                   )}
                                   <button type="button" onClick={() => playPart(s)} className="flex-1 min-w-0 flex items-center gap-2 text-left">
                                     <span className="font-display text-xs font-bold text-[color:var(--fg)] shrink-0">{multi ? `Part ${i + 1}` : "Whole clip"}</span>
+                                    {typeof s.viralScore === "number" && (
+                                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                                        {s.viralScore}
+                                      </span>
+                                    )}
                                     <span className="font-mono text-[10px] text-[color:var(--muted)] truncate">
                                       {formatTime(s.start)}–{formatTime(s.end)} · {formatTime((s.end - s.start) / edit.speed)}
                                     </span>
@@ -1730,8 +1944,36 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                     </>
                   )}
 
+                  {tool === "captions" && (
+                    <CaptionsPanel
+                      cues={edit.subtitles}
+                      style={edit.captionStyle}
+                      currentTime={time}
+                      duration={duration}
+                      transcribing={transcribing}
+                      aiStatus={aiStatus}
+                      aiProgress={aiProgress}
+                      aiError={aiError}
+                      onTranscribe={runTranscribe}
+                      onUpdateCues={(subtitles, key) => change({ subtitles }, key)}
+                      onUpdateStyle={(patch, key) => change({ captionStyle: { ...edit.captionStyle, ...patch } }, key)}
+                      onSeek={seek}
+                    />
+                  )}
+
                   {tool === "canvas" && (
                     <>
+                      {!noPreview && (
+                        <button
+                          type="button"
+                          disabled={reframing}
+                          onClick={runAutoReframe}
+                          className="btn btn-primary h-10 w-full text-xs"
+                        >
+                          {reframing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanFace className="w-4 h-4" />}
+                          {reframing ? "Detecting speaker…" : "AI Auto-Reframe Speaker (9:16)"}
+                        </button>
+                      )}
                       <Group title="Frame size">
                         <div className="grid grid-cols-5 gap-1.5">
                           {ASPECT_OPTIONS.map((a) => (
@@ -2038,7 +2280,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                 onPointerUp={onCanvasUp}
                 onPointerCancel={() => (dragRef.current = null)}
                 className={`block max-w-full max-h-full w-auto h-auto rounded-md shadow-[0_18px_50px_-18px_rgba(15,23,42,0.45)] ring-1 ring-black/5 touch-none select-none ${edit && !noPreview ? "" : "hidden"} ${frameReady ? "" : "opacity-0"}`}
-                style={{ cursor: selectedText && tool === "text" ? "move" : "pointer" }}
+                style={{ cursor: (selectedText && tool === "text") || tool === "captions" ? "move" : "pointer" }}
               />
               {edit && !noPreview && frameReady && !playing && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -2060,7 +2302,14 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                 <div className="overflow-y-auto min-h-0">
                   <div className="p-4 space-y-3 border-b border-[color:var(--border)]">
                     <div>
-                      <div className="label">{activeSeg && multi ? `Part ${segs.indexOf(activeSeg) + 1}` : "Clip"}</div>
+                      <div className="label flex items-center justify-between">
+                        <span>{activeSeg && multi ? `Part ${segs.indexOf(activeSeg) + 1}` : "Clip"}</span>
+                        {typeof activeSeg?.viralScore === "number" && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            Viral {activeSeg.viralScore}/100
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-1 font-display text-[17px] font-semibold text-[color:var(--fg)] leading-tight truncate">
                         {activeSeg && multi ? activeSeg.title?.trim() || `${niceName(file)} - Part ${segs.indexOf(activeSeg) + 1}` : edit.aspect === "original" ? "Original frame" : `${edit.aspect} · ${FIT_OPTIONS.find((f) => f.key === edit.fit)?.label}`}
                       </div>
@@ -2432,6 +2681,16 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                       {results.length > 1 ? <FolderArchive className="w-4 h-4" /> : <Download className="w-4 h-4" />}
                       {!embedParent && (results.length > 1 ? "Download ZIP" : "Download MP4")}
                     </button>
+                    {edit.subtitles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => saveAs(new Blob([exportSrt(edit.subtitles)], { type: "text/plain;charset=utf-8" }), `${baseName}.srt`)}
+                        className="btn btn-secondary h-11 px-3 text-xs shrink-0"
+                        title="Download subtitles (.SRT)"
+                      >
+                        .SRT
+                      </button>
+                    )}
                     <button onClick={sendToUtubeflow} disabled={sending} className={`btn ${embedParent ? "btn-primary" : "btn-secondary"} h-11 flex-1 text-sm`} title={embedParent ? undefined : "Opens UTubeFlow and adds the clips to its upload list"}>
                       {sending || (linkStatus === "connecting" && !embedParent) ? <Loader2 className="w-4 h-4 animate-spin" /> : embedParent || linkStatus === "connected" ? <Send className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
                       {sending ? "Adding…" : sendLabel}

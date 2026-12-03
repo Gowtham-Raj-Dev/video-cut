@@ -642,61 +642,31 @@ input[type="range"]:active::-webkit-slider-thumb {
 .animate-eq-4 { animation: eqBar4 0.9s infinite ease-in-out; }
 
 /* ------------------------------------------------------------------ */
-/*  VideoCut Studio: full-screen, all white                            */
+/*  VideoCut Studio: Always dark, futuristic Klap-style workspace     */
 /* ------------------------------------------------------------------ */
-/* Always the light palette, even when the site is in dark mode. */
 .ed-theme {
-  --bg: #ffffff;
-  --bg-alt: #f7f8fb;
-  --fg: #0b0d16;
-  --muted: #586074;
-  --subtle: #8a91a5;
-  --card: #ffffff;
-  --card-alt: #f5f6fa;
-  --border: #e6e8f0;
-  --border-strong: #d0d4e2;
-  --brand: #5b5cf0;
-  --brand-2: #8b5cf6;
-  --brand-fg: #4338ca;
-  --brand-soft: rgba(91, 92, 240, 0.08);
-  --brand-line: rgba(91, 92, 240, 0.35);
-  --brand-glow: rgba(91, 92, 240, 0.22);
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-md: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -12px rgba(16, 24, 40, 0.12);
-  --shadow-lg: 0 2px 6px rgba(16, 24, 40, 0.05), 0 24px 48px -20px rgba(16, 24, 40, 0.18);
+  --bg: #07080d;
+  --bg-alt: #0b0d14;
+  --fg: #f8fafc;
+  --muted: #94a3b8;
+  --subtle: #64748b;
+  --card: #0d0f17;
+  --card-alt: #141724;
+  --border: #1e2235;
+  --border-strong: #2d334d;
+  --brand: #7c3aed;
+  --brand-2: #6366f1;
+  --brand-fg: #c4b5fd;
+  --brand-soft: rgba(124, 58, 237, 0.14);
+  --brand-line: rgba(124, 58, 237, 0.45);
+  --brand-glow: rgba(124, 58, 237, 0.34);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 12px 32px -14px rgba(0, 0, 0, 0.85);
+  --shadow-lg: 0 28px 64px -24px rgba(0, 0, 0, 0.95);
   color: var(--fg);
-}
-html[data-embed] .ed-theme {
-  --brand: #059669;
-  --brand-2: #0d9488;
-  --brand-fg: #047857;
-  --brand-soft: rgba(5, 150, 105, 0.08);
-  --brand-line: rgba(5, 150, 105, 0.35);
-  --brand-glow: rgba(5, 150, 105, 0.22);
-}
-/* Dark studio: pure black (#000000) without blue tint (and UTubeFlow's theme when embedded). */
-html.dark .ed-theme {
-  --bg: #000000;
-  --bg-alt: #080808;
-  --fg: #ffffff;
-  --muted: #a6a6a6;
-  --subtle: #737373;
-  --card: #0a0a0a;
-  --card-alt: #141414;
-  --border: #1f1f1f;
-  --border-strong: #2f2f2f;
-  --brand: #7476ff;
-  --brand-2: #a078ff;
-  --brand-fg: #c4c6ff;
-  --brand-soft: rgba(116, 118, 255, 0.12);
-  --brand-line: rgba(116, 118, 255, 0.45);
-  --brand-glow: rgba(116, 118, 255, 0.28);
-  --shadow-sm: none;
-  --shadow-md: 0 10px 30px -14px rgba(0, 0, 0, 0.9);
-  --shadow-lg: 0 30px 60px -24px rgba(0, 0, 0, 0.95);
   color-scheme: dark;
 }
-html[data-embed].dark .ed-theme {
+html[data-embed] .ed-theme {
   --brand: #10b981;
   --brand-2: #059669;
   --brand-fg: #6ee7b7;
@@ -707,13 +677,12 @@ html[data-embed].dark .ed-theme {
 .ed-theme * { border-color: var(--border); }
 
 .editor-shell {
-  background-color: #f1f3f7;
-  background-image: radial-gradient(rgba(15, 23, 42, 0.07) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-html.dark .editor-shell {
-  background-color: #000000;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-color: #05060a;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 50% 0%, rgba(124, 58, 237, 0.16), transparent 70%),
+    radial-gradient(ellipse 40% 35% at 85% 95%, rgba(34, 211, 238, 0.08), transparent 70%),
+    radial-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px);
+  background-size: auto, auto, 20px 20px;
 }
 
 /* /cutter/ is a full-screen app: never show the site header / footer behind it (no "home page" flash on refresh). */

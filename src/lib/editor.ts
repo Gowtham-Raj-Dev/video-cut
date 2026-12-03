@@ -4,6 +4,15 @@
  * framing maths, so what is on screen is what gets rendered.
  */
 import { getFFmpegInstance, sliceVideoLossless, terminateFFmpeg } from "@/lib/ffmpeg-processor";
+import {
+  CaptionStyle,
+  SubtitleCue,
+  collectCaptionSpans,
+  defaultCaptionStyle,
+  drawCaptionCue,
+  getActiveWordIndex,
+  syncWordsTiming,
+} from "@/lib/subtitles";
 
 export type Aspect = "original" | "9:16" | "1:1" | "4:5" | "16:9";
 export type Fit = "blur" | "color" | "fill";
@@ -20,6 +29,9 @@ export interface Seg {
   description?: string;
   /** Left out of the export. */
   off?: boolean;
+  /** AI Virality score (0-100) and reason when detected by AI Viral Finder. */
+  viralScore?: number;
+  viralReason?: string;
 }
 
 export interface TextLayer {
@@ -56,6 +68,8 @@ export interface EditState {
   saturation: number;
   look: Look;
   texts: TextLayer[];
+  subtitles: SubtitleCue[];
+  captionStyle: CaptionStyle;
   /** Percent, 100 = unchanged. */
   volume: number;
   muted: boolean;
@@ -85,6 +99,8 @@ export const defaultEdit = (duration: number): EditState => ({
   saturation: 100,
   look: "none",
   texts: [],
+  subtitles: [],
+  captionStyle: defaultCaptionStyle(),
   volume: 100,
   muted: false,
   fadeIn: 0,
@@ -166,13 +182,61 @@ export function srcToOut(e: EditState, t: number): number {
 export function isCutOnly(e: EditState, hasMusic: boolean): boolean {
   const d = defaultEdit(0);
   const same = (k: keyof EditState) => e[k] === d[k];
+  const hasCaptions = e.captionStyle.enabled && e.subtitles.some((c) => c.text.trim());
   return (
     !hasMusic &&
+    !hasCaptions &&
     e.segs.length === 1 &&
     e.aspect === "original" &&
     e.texts.length === 0 &&
     (["zoom", "panX", "panY", "rotate", "flipH", "flipV", "brightness", "contrast", "saturation", "look", "volume", "muted", "fadeIn", "fadeOut", "speed"] as const).every(same)
   );
+}
+
+/** Projects source-time subtitle cues onto the kept segments' output timeline [0..outDuration]. */
+export function projectCuesToOutput(e: EditState): SubtitleCue[] {
+  if (!e.subtitles.length) return [];
+  const segs = sortedSegs(e.segs);
+  const out: SubtitleCue[] = [];
+  let acc = 0;
+
+  for (const s of segs) {
+    const segLen = Math.max(0, s.end - s.start);
+    for (const cue of e.subtitles) {
+      if (cue.end <= s.start + 0.01 || cue.start >= s.end - 0.01) continue;
+      const cStart = Math.max(s.start, cue.start);
+      const cEnd = Math.min(s.end, cue.end);
+      if (cEnd - cStart < 0.04) continue;
+
+      const words = (cue.words.length ? cue.words : syncWordsTiming(cue.text, cue.start, cue.end))
+        .filter((w) => w.end > s.start + 0.01 && w.start < s.end - 0.01)
+        .map((w) => ({
+          word: w.word,
+          start: (acc + (Math.max(s.start, w.start) - s.start)) / e.speed,
+          end: (acc + (Math.min(s.end, w.end) - s.start)) / e.speed,
+        }));
+      if (!words.length) continue;
+
+      out.push({
+        id: `${cue.id}_${s.id}`,
+        start: (acc + (cStart - s.start)) / e.speed,
+        end: (acc + (cEnd - s.start)) / e.speed,
+        text: words.map((w) => w.word).join(" "),
+        words,
+      });
+    }
+    acc += segLen;
+  }
+
+  return out.sort((a, b) => a.start - b.start);
+}
+
+export function activeCaptionAt(e: EditState, tOut: number): { cue: SubtitleCue; activeWordIdx: number } | null {
+  if (!e.captionStyle.enabled || !e.subtitles.length) return null;
+  const projected = projectCuesToOutput(e);
+  const cue = projected.find((c) => tOut >= c.start - 0.02 && tOut <= c.end + 0.02);
+  if (!cue) return null;
+  return { cue, activeWordIdx: getActiveWordIndex(cue, tOut) };
 }
 
 // ---------- Geometry ----------
@@ -311,6 +375,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, src: Drawable, vw: numb
 
   for (const t of e.texts) if (textVisible(t, tOut)) drawText(ctx, W, H, t, partNo);
 
+  const cap = activeCaptionAt(e, tOut);
+  if (cap) drawCaptionCue(ctx, W, H, cap.cue, e.captionStyle, cap.activeWordIdx);
+
   const total = outDuration(e);
   let dark = 0;
   if (e.fadeIn > 0 && tOut < e.fadeIn) dark = 1 - tOut / e.fadeIn;
@@ -365,7 +432,13 @@ function atempoChain(speed: number): string[] {
 }
 
 /** The -filter_complex graph and maps for an edit. Exported for testing. */
-export function buildGraph(e: EditState, vw: number, vh: number, res: number, o: { hasAudio: boolean; textInputs: number[]; musicInput: number | null }) {
+export function buildGraph(
+  e: EditState,
+  vw: number,
+  vh: number,
+  res: number,
+  o: { hasAudio: boolean; textInputs: number[]; musicInput: number | null; captionInput?: number | null },
+) {
   const segs = sortedSegs(e.segs);
   const n = segs.length;
   const total = outDuration(e);
@@ -432,6 +505,12 @@ export function buildGraph(e: EditState, vw: number, vh: number, res: number, o:
       cur = `t${i}`;
     });
 
+  // 5b. Animated captions (ffconcat transparent PNG sequence).
+  if (o.captionInput !== null && o.captionInput !== undefined) {
+    parts.push(`[${cur}][${o.captionInput}:v]overlay=0:0:eof_action=pass[cap]`);
+    cur = "cap";
+  }
+
   // 6. Fades and pixel format.
   const tail: string[] = [];
   if (e.fadeIn > 0) tail.push(`fade=t=in:st=0:d=${f3(e.fadeIn)}`);
@@ -465,14 +544,18 @@ export function buildGraph(e: EditState, vw: number, vh: number, res: number, o:
   return { graph: parts.join(";"), videoMap: "[vout]", audioMap: audio ? `[${audio}]` : null, W, H, total };
 }
 
+async function canvasToPngBytes(c: HTMLCanvasElement): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+  if (!blob) throw new Error("Could not render the overlay layer");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 async function textPng(W: number, H: number, t: TextLayer, n: number): Promise<Uint8Array> {
   const c = document.createElement("canvas");
   c.width = W;
   c.height = H;
   drawText(c.getContext("2d")!, W, H, t, n);
-  const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
-  if (!blob) throw new Error("Could not render the text layer");
-  return new Uint8Array(await blob.arrayBuffer());
+  return canvasToPngBytes(c);
 }
 
 /**
@@ -581,6 +664,47 @@ export async function exportEdit(o: ExportOptions): Promise<ExportResult> {
       textInputs.push(next++);
     }
 
+    let captionInput: number | null = null;
+    const projectedCues = e.captionStyle.enabled ? projectCuesToOutput({ ...e, segs }) : [];
+    const clipTotal = keptDuration(segs) / e.speed;
+    const captionSpans = collectCaptionSpans(projectedCues, clipTotal, e.captionStyle);
+    if (captionSpans.length > 0) {
+      status(`Rendering ${captionSpans.length} animated caption frames…`);
+      const capCanvas = document.createElement("canvas");
+      capCanvas.width = W;
+      capCanvas.height = H;
+      const capCtx = capCanvas.getContext("2d")!;
+
+      const blankName = `ed_cap_blank_${stamp}.png`;
+      await ffmpeg.writeFile(blankName, await canvasToPngBytes(capCanvas));
+      temp.push(blankName);
+
+      const concatLines: string[] = ["ffconcat version 1.0"];
+      let lastFile = blankName;
+      let frameIdx = 0;
+
+      for (const sp of captionSpans) {
+        const dur = Math.max(0.025, sp.end - sp.start);
+        let frameName = blankName;
+        if (sp.cue) {
+          capCtx.clearRect(0, 0, W, H);
+          drawCaptionCue(capCtx, W, H, sp.cue, e.captionStyle, sp.activeWordIdx);
+          frameName = `ed_cap_${stamp}_${frameIdx++}.png`;
+          await ffmpeg.writeFile(frameName, await canvasToPngBytes(capCanvas));
+          temp.push(frameName);
+        }
+        concatLines.push(`file '${frameName}'`, `duration ${f3(dur)}`);
+        lastFile = frameName;
+      }
+      concatLines.push(`file '${lastFile}'`);
+
+      const concatFile = `ed_cap_${stamp}.ffconcat`;
+      await ffmpeg.writeFile(concatFile, new TextEncoder().encode(concatLines.join("\n")));
+      temp.push(concatFile);
+      args.push("-f", "concat", "-safe", "0", "-i", concatFile);
+      captionInput = next++;
+    }
+
     let musicInput: number | null = null;
     if (o.music) {
       const mext = (o.music.name.split(".").pop() || "mp3").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp3";
@@ -591,7 +715,7 @@ export async function exportEdit(o: ExportOptions): Promise<ExportResult> {
       musicInput = next++;
     }
 
-    const g = buildGraph({ ...e, segs }, o.width, o.height, o.res, { hasAudio: !!src.hasAudio, textInputs, musicInput });
+    const g = buildGraph({ ...e, segs }, o.width, o.height, o.res, { hasAudio: !!src.hasAudio, textInputs, musicInput, captionInput });
     total = Math.max(0.1, g.total);
     args.push("-filter_complex", g.graph, "-map", g.videoMap);
     if (g.audioMap) args.push("-map", g.audioMap, "-c:a", "aac", "-b:a", "160k");

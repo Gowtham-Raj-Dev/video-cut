@@ -71,11 +71,12 @@ export const FAQS: readonly FaqItem[] = [
 ] as const;
 
 export const FEATURE_LIST = [
-  "Split a video into 2 to 20 equal parts",
-  "Cut videos into 15, 30, 45 or 60 second Shorts clips",
-  "9:16 vertical output with blurred background, letterbox or zoom fill",
-  "Lossless original-ratio cutting without re-encoding",
+  "AI Auto-Read speech to word-synced animated captions (English, Tamil, Hindi, Telugu & more)",
+  "Klap-style viral caption presets & 8 fonts (Montserrat, Anton, Bangers, Poppins, Space Grotesk)",
+  "AI Viral Clip Finder with 0-100 virality score & natural sentence boundaries",
+  "Smart 9:16 Auto-Reframe speaker centering, blurred background, letterbox or zoom fill",
+  "Split a video into 2 to 20 equal parts or 15s, 30s, 45s, 60s Shorts",
   "Pick one audio language track (Tamil, Telugu, Hindi, English) from multi-audio MKV/MP4",
-  "Batch download all parts as one ZIP",
+  "Batch download all parts as one ZIP + SRT/VTT subtitle export",
   "Runs 100% in the browser: no uploads, no watermark, no sign-up",
 ] as const;

@@ -1,4 +1,4 @@
-import { Scissors, Smartphone, Layers, FolderArchive, ShieldCheck, Languages } from "lucide-react";
+import { Captions, Flame, FolderArchive, Languages, ScanFace, Sparkles } from "lucide-react";
 
 export function SectionHeading({
   eyebrow,
@@ -23,40 +23,40 @@ export function SectionHeading({
 export function FeaturesSection() {
   const features = [
     {
-      icon: Scissors,
-      title: "Equal parts & timed clips",
+      icon: Captions,
+      title: "AI Auto-Read Subtitles",
       description:
-        "Split long videos into 2 equal halves (10 min each) or slice them into 30-second clips for TikTok, Reels and YouTube Shorts.",
+        "Automatically transcribes your video's audio in-browser with word-level timestamps in English, Tamil, Hindi, Telugu & more.",
     },
     {
-      icon: Smartphone,
-      title: "Blurred 9:16 background",
+      icon: Sparkles,
+      title: "Klap Viral Fonts & Animations",
       description:
-        "Landscape footage stays sharp and centred while an enlarged, softly blurred copy fills the vertical frame.",
+        "Style captions with Word Pop, Karaoke Pill, Neon Cyber, or Typewriter animations in Montserrat, Anton, Bangers & Space Grotesk.",
     },
     {
-      icon: Layers,
-      title: "Letterbox, crop or original",
+      icon: Flame,
+      title: "AI Viral Clip Finder",
       description:
-        "Switch between clean solid bars, a full-bleed centre crop, or the exact original widescreen ratio.",
+        "Finds the best 15s–60s hooks at natural sentence boundaries and scores each clip 0–100 for virality.",
     },
     {
-      icon: FolderArchive,
-      title: "Batch ZIP download",
+      icon: ScanFace,
+      title: "Smart 9:16 Auto-Reframe",
       description:
-        "No downloading 20 files one by one. Export every selected part in a single, neatly named ZIP.",
-    },
-    {
-      icon: ShieldCheck,
-      title: "Private, in your browser",
-      description:
-        "Your videos never touch a server. Cutting, framing and packaging all happen on your own device.",
+        "Detects the active speaker or focal subject and centers them automatically for 9:16 Reels, Shorts & TikTok — or use blur fill.",
     },
     {
       icon: Languages,
       title: "Multi-audio track picker",
       description:
-        "Detects every dub in MKV and MP4 files. Choose Tamil, Telugu, Hindi or English and preview it live.",
+        "Detects every dub in MKV and MP4 files. Choose Tamil, Telugu, Hindi or English, preview live & auto-caption that exact track.",
+    },
+    {
+      icon: FolderArchive,
+      title: "Private Batch ZIP & SRT",
+      description:
+        "Everything runs locally in your browser with zero watermark. Export all clips in a single ZIP plus .SRT subtitles.",
     },
   ];
 

@@ -1,5 +1,17 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Bricolage_Grotesque } from "next/font/google";
+import {
+  Anton,
+  Bangers,
+  Bricolage_Grotesque,
+  Geist,
+  Geist_Mono,
+  Montserrat,
+  Noto_Sans_Tamil,
+  Permanent_Marker,
+  Playfair_Display,
+  Poppins,
+  Space_Grotesk,
+} from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import AdSenseScript from "@/components/AdSenseScript";
@@ -32,6 +44,30 @@ const code = Geist_Mono({
   variable: "--font-code",
   display: "swap",
 });
+
+// Viral Klap-style caption fonts (self-hosted at build time so canvas rendering never taints)
+const capMontserrat = Montserrat({ subsets: ["latin"], weight: ["700", "800", "900"], variable: "--font-cap-montserrat", display: "swap" });
+const capAnton = Anton({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-anton", display: "swap" });
+const capBangers = Bangers({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-bangers", display: "swap" });
+const capPoppins = Poppins({ subsets: ["latin"], weight: ["600", "700", "800"], variable: "--font-cap-poppins", display: "swap" });
+const capSpace = Space_Grotesk({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-cap-space", display: "swap" });
+const capMarker = Permanent_Marker({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-marker", display: "swap" });
+const capPlayfair = Playfair_Display({ subsets: ["latin"], weight: ["700", "800"], variable: "--font-cap-playfair", display: "swap" });
+const capTamil = Noto_Sans_Tamil({ subsets: ["tamil"], weight: ["600", "700", "800"], variable: "--font-cap-tamil", display: "swap" });
+
+const FONT_VARS = [
+  body.variable,
+  heading.variable,
+  code.variable,
+  capMontserrat.variable,
+  capAnton.variable,
+  capBangers.variable,
+  capPoppins.variable,
+  capSpace.variable,
+  capMarker.variable,
+  capPlayfair.variable,
+  capTamil.variable,
+].join(" ");
 
 export const viewport: Viewport = {
   themeColor: "#ffffff",
@@ -129,7 +165,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${body.variable} ${heading.variable} ${code.variable}`}
+      className={FONT_VARS}
     >
       <head>
         <link rel="sitemap" type="application/xml" href="https://videocut.codelove.in/sitemap.xml" />
@@ -145,7 +181,7 @@ export default function RootLayout({
         <Script src="https://admin.codelove.in/t.js" strategy="afterInteractive" />
         {ADSENSE_CLIENT ? <AdSenseScript client={ADSENSE_CLIENT} /> : null}
         <JsonLd data={siteJsonLd()} />
-        <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
+        <ThemeProvider attribute="class" defaultTheme="light" forcedTheme="light" enableSystem={false}>
           <RouteScrollReset />
           <a
             href="#main"

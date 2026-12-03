@@ -11,6 +11,12 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
+  turbopack: {
+    resolveAlias: {
+      sharp: { browser: "./src/lib/empty-module.ts" },
+      "onnxruntime-node": { browser: "./src/lib/empty-module.ts" },
+    },
+  },
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
     NEXT_PUBLIC_SITE_URL: isProd
@@ -20,4 +26,3 @@ const nextConfig = {
 };
 
 export default nextConfig;
-

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Scissors } from "lucide-react";
 import { SITE, NAV_LINKS } from "@/lib/site";
-import { ThemeToggle } from "./ThemeToggle";
 
 export function Header() {
   const [scrolled, setScrolled] = useState(false);
@@ -52,9 +51,7 @@ export function Header() {
 
         {/* Actions */}
         <div className="flex items-center gap-2">
-          <ThemeToggle />
-
-          <a href="/cutter/" className="hidden sm:inline-flex btn btn-primary h-9 px-4 text-[13px]">
+          <a href="/cutter/" className="inline-flex btn btn-primary h-9 px-4 text-[13px]">
             Open Studio
           </a>
         </div>
