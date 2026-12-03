@@ -253,6 +253,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
   const [aiError, setAiError] = useState("");
   const [findingClips, setFindingClips] = useState(false);
   const [reframing, setReframing] = useState(false);
+  const [reframeNote, setReframeNote] = useState("");
   const audioSamplesRef = useRef<Float32Array | undefined>(undefined);
   const toolRef = useRef<Tool>(tool);
   toolRef.current = tool;
@@ -487,6 +488,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       setAiError("");
       setAiStatus("");
       setAiProgress(0);
+      setReframeNote("");
       audioSamplesRef.current = undefined;
       setTool("parts");
       setSingleTitle(niceName(f).slice(0, 100));
@@ -1174,16 +1176,26 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
     const v = videoRef.current;
     const e = editRef.current;
     if (!v || !e || noPreview) return;
+    if (v.readyState < 2) {
+      setReframeNote("Video frame still loading — wait a second and try again.");
+      return;
+    }
     setReframing(true);
+    setReframeNote("Scanning frame for speaker…");
     try {
-      const resPan = await detectAutoReframePan(v);
+      const resPan = await detectAutoReframePan(v, e.rotate);
+      const latest = editRef.current ?? e;
       change({
-        ...e,
-        aspect: e.aspect === "original" ? "9:16" : e.aspect,
+        ...latest,
+        aspect: "9:16",
         fit: "fill",
+        zoom: resPan.zoom,
         panX: resPan.panX,
         panY: resPan.panY,
       });
+      setReframeNote(resPan.note);
+    } catch (err: any) {
+      setReframeNote(err?.message || "Could not analyze frame.");
     } finally {
       setReframing(false);
     }
@@ -1964,15 +1976,20 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                   {tool === "canvas" && (
                     <>
                       {!noPreview && (
-                        <button
-                          type="button"
-                          disabled={reframing}
-                          onClick={runAutoReframe}
-                          className="btn btn-primary h-10 w-full text-xs"
-                        >
-                          {reframing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanFace className="w-4 h-4" />}
-                          {reframing ? "Detecting speaker…" : "AI Auto-Reframe Speaker (9:16)"}
-                        </button>
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={reframing}
+                            onClick={runAutoReframe}
+                            className="btn btn-primary h-10 w-full text-xs"
+                          >
+                            {reframing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanFace className="w-4 h-4" />}
+                            {reframing ? "Detecting speaker…" : "AI Auto-Reframe Speaker (9:16)"}
+                          </button>
+                          {reframeNote && (
+                            <p className="text-[11px] font-medium text-[color:var(--muted)] px-1">{reframeNote}</p>
+                          )}
+                        </div>
                       )}
                       <Group title="Frame size">
                         <div className="grid grid-cols-5 gap-1.5">

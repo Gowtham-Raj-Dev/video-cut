@@ -185,83 +185,197 @@ export function viralClipsToSegs(clips: ViralClipSuggestion[]): Seg[] {
 }
 
 /**
- * Smart Auto-Reframe: detects the speaker/face or visual focal centroid on the current video frame
- * and returns normalized panX / panY (-1..1) so 9:16 Zoom & Crop keeps the subject centered.
+ * Smart Auto-Reframe: detects the speaker's face (via MediaPipe BlazeFace, native FaceDetector,
+ * or visual saliency fallback) + crops out letterbox black bars, and returns exact
+ * zoom / panX / panY for 9:16 Zoom & Crop using the exact inverse of editor.ts framing().
  */
-export async function detectAutoReframePan(video: HTMLVideoElement): Promise<{ panX: number; panY: number; method: "face" | "focus" }> {
+export interface AutoReframeResult {
+  zoom: number;
+  panX: number;
+  panY: number;
+  method: "mediapipe" | "face" | "focus";
+  facesFound: number;
+  note: string;
+}
+
+let mpDetectorPromise: Promise<any> | null = null;
+
+async function getMediaPipeFaceDetector() {
+  if (!mpDetectorPromise) {
+    mpDetectorPromise = (async () => {
+      const vision = await import("@mediapipe/tasks-vision");
+      const fileset = await vision.FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm",
+      );
+      return vision.FaceDetector.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+        },
+        runningMode: "IMAGE",
+        minDetectionConfidence: 0.45,
+      });
+    })().catch((err) => {
+      mpDetectorPromise = null;
+      throw err;
+    });
+  }
+  return mpDetectorPromise;
+}
+
+function detectBlackBarCrop(ctx: CanvasRenderingContext2D, pw: number, ph: number) {
+  const data = ctx.getImageData(0, 0, pw, ph).data;
+  const rowLuma = (y: number) => {
+    let sum = 0;
+    for (let x = 0; x < pw; x += 2) {
+      const i = (y * pw + x) * 4;
+      sum += data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+    }
+    return sum / (pw / 2);
+  };
+  let top = 0;
+  let bottom = ph - 1;
+  while (top < ph * 0.32 && rowLuma(top) < 16) top++;
+  while (bottom > ph * 0.68 && rowLuma(bottom) < 16) bottom--;
+  const visibleHeightRatio = Math.max(0.45, (bottom - top + 1) / ph);
+  return { topRatio: top / ph, bottomRatio: bottom / ph, visibleHeightRatio };
+}
+
+export async function detectAutoReframePan(
+  video: HTMLVideoElement,
+  rotate: 0 | 90 | 180 | 270 = 0,
+): Promise<AutoReframeResult> {
   const vw = video.videoWidth || 1920;
   const vh = video.videoHeight || 1080;
+  const sw = rotate % 180 !== 0 ? vh : vw;
+  const sh = rotate % 180 !== 0 ? vw : vh;
 
-  // 1. Native Chrome/Edge FaceDetector API
-  const FaceDet = (window as any).FaceDetector;
-  if (FaceDet) {
-    try {
-      const detector = new FaceDet({ fastMode: true, maxDetectedFaces: 3 });
-      const faces = await detector.detect(video);
-      if (Array.isArray(faces) && faces.length > 0) {
-        // Pick largest face
-        const main = faces.sort((a: any, b: any) => b.boundingBox.width * b.boundingBox.height - a.boundingBox.width * a.boundingBox.height)[0];
-        const cx = (main.boundingBox.x + main.boundingBox.width / 2) / vw;
-        const cy = (main.boundingBox.y + main.boundingBox.height / 2) / vh;
-        return {
-          panX: Math.max(-1, Math.min(1, (cx - 0.5) * 2)),
-          panY: Math.max(-1, Math.min(1, (cy - 0.45) * 1.4)),
-          method: "face",
-        };
-      }
-    } catch {
-      // Fall back to visual saliency
-    }
-  }
-
-  // 2. Lightweight skin-tone + contrast saliency centroid on a 96x54 probe canvas
-  const pw = 96;
-  const ph = 54;
+  // Render the current frame onto an upright probe canvas (fixes off-screen 1px <video> issues)
+  const pw = 360;
+  const ph = Math.max(120, Math.round((pw * sh) / sw));
   const canvas = document.createElement("canvas");
   canvas.width = pw;
   canvas.height = ph;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return { panX: 0, panY: 0, method: "focus" };
+  if (!ctx) return { zoom: 1, panX: 0, panY: 0, method: "focus", facesFound: 0, note: "Centered frame" };
 
+  ctx.save();
+  ctx.translate(pw / 2, ph / 2);
+  ctx.rotate((rotate * Math.PI) / 180);
+  const drawW = rotate % 180 !== 0 ? ph : pw;
+  const drawH = rotate % 180 !== 0 ? pw : ph;
+  ctx.drawImage(video, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+
+  const bars = detectBlackBarCrop(ctx, pw, ph);
+
+  let cx = 0.5;
+  let cy = (bars.topRatio + bars.bottomRatio) / 2;
+  let faceH = 0;
+  let facesFound = 0;
+  let method: AutoReframeResult["method"] = "focus";
+
+  // 1. MediaPipe BlazeFace (reliable across all browsers)
   try {
-    ctx.drawImage(video, 0, 0, pw, ph);
-    const data = ctx.getImageData(0, 0, pw, ph).data;
-    let sumX = 0;
-    let sumY = 0;
-    let totalW = 0;
-
-    for (let y = 2; y < ph - 2; y++) {
-      for (let x = 2; x < pw - 2; x++) {
-        const idx = (y * pw + x) * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-
-        // Edge energy vs left/top neighbor
-        const lIdx = (y * pw + (x - 1)) * 4;
-        const edge = Math.abs(r - data[lIdx]) + Math.abs(g - data[lIdx + 1]) + Math.abs(b - data[lIdx + 2]);
-
-        // Skin-tone heuristic boost for talking heads
-        const isSkin = r > 95 && g > 40 && b > 20 && r > g && r > b && Math.abs(r - g) > 15;
-        const w = edge * 0.4 + (isSkin ? 45 : 0);
-        if (w > 12) {
-          sumX += (x / pw) * w;
-          sumY += (y / ph) * w;
-          totalW += w;
-        }
+    const detector = await getMediaPipeFaceDetector();
+    const res = detector.detect(canvas);
+    const dets = res?.detections ?? [];
+    if (dets.length > 0) {
+      const main = dets.sort(
+        (a: any, b: any) =>
+          (b.boundingBox?.width ?? 0) * (b.boundingBox?.height ?? 0) -
+          (a.boundingBox?.width ?? 0) * (a.boundingBox?.height ?? 0),
+      )[0];
+      const b = main.boundingBox;
+      if (b && b.width > 0 && b.height > 0) {
+        cx = (b.originX + b.width / 2) / pw;
+        cy = (b.originY + b.height / 2) / ph;
+        faceH = b.height / ph;
+        facesFound = dets.length;
+        method = "mediapipe";
       }
     }
+  } catch {
+    // Continue to fallbacks
+  }
 
-    if (totalW > 0) {
-      const cx = sumX / totalW;
-      const cy = sumY / totalW;
-      return {
-        panX: Math.max(-0.9, Math.min(0.9, (cx - 0.5) * 2)),
-        panY: Math.max(-0.6, Math.min(0.6, (cy - 0.45) * 1.4)),
-        method: "focus",
-      };
-    }
-  } catch {}
+  // 2. Native Chrome FaceDetector fallback
+  if (facesFound === 0 && (window as any).FaceDetector) {
+    try {
+      const detector = new (window as any).FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+      const faces = await detector.detect(canvas);
+      if (Array.isArray(faces) && faces.length > 0) {
+        const main = faces.sort(
+          (a: any, b: any) => b.boundingBox.width * b.boundingBox.height - a.boundingBox.width * a.boundingBox.height,
+        )[0];
+        cx = (main.boundingBox.x + main.boundingBox.width / 2) / pw;
+        cy = (main.boundingBox.y + main.boundingBox.height / 2) / ph;
+        faceH = main.boundingBox.height / ph;
+        facesFound = faces.length;
+        method = "face";
+      }
+    } catch {}
+  }
 
-  return { panX: 0, panY: 0, method: "focus" };
+  // 3. Skin-tone + edge saliency fallback
+  if (facesFound === 0) {
+    try {
+      const data = ctx.getImageData(0, 0, pw, ph).data;
+      let sumX = 0;
+      let sumY = 0;
+      let totalW = 0;
+      const yStart = Math.max(4, Math.floor(bars.topRatio * ph));
+      const yEnd = Math.min(ph - 4, Math.ceil(bars.bottomRatio * ph));
+
+      for (let y = yStart; y < yEnd; y += 2) {
+        for (let x = 4; x < pw - 4; x += 2) {
+          const idx = (y * pw + x) * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          const lIdx = (y * pw + (x - 2)) * 4;
+          const edge = Math.abs(r - data[lIdx]) + Math.abs(g - data[lIdx + 1]) + Math.abs(b - data[lIdx + 2]);
+          const isSkin = r > 85 && g > 38 && b > 20 && r > g && r > b && Math.abs(r - g) > 12;
+          const w = edge * 0.3 + (isSkin ? 55 : 0);
+          if (w > 18) {
+            sumX += (x / pw) * w;
+            sumY += (y / ph) * w;
+            totalW += w;
+          }
+        }
+      }
+      if (totalW > 0) {
+        cx = sumX / totalW;
+        cy = sumY / totalW;
+      }
+    } catch {}
+  }
+
+  // Compute zoom: crop out black letterbox bars, and zoom slightly closer if face is small or video is already portrait
+  const barZoom = bars.visibleHeightRatio < 0.94 ? 1 / bars.visibleHeightRatio : 1;
+  const faceZoom = faceH > 0 && faceH < 0.19 ? Math.min(1.55, 0.22 / faceH) : 1;
+  const portraitBoost = sw / sh < 0.75 && faceH > 0 && faceH < 0.32 ? 1.25 : 1;
+  const zoom = Math.round(Math.min(2.0, Math.max(1, barZoom, faceZoom, portraitBoost)) * 20) / 20;
+
+  // Exact inverse of framing() in editor.ts for 9:16 output (W = 540, H = 960)
+  const W = 540;
+  const H = 960;
+  const s = Math.max(W / sw, H / sh) * zoom;
+  const dw = Math.max(W, sw * s);
+  const dh = Math.max(H, sh * s);
+  const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+  const panX = dw > W + 2 ? clamp((2 * cx * dw - dw) / (dw - W), -1, 1) : 0;
+  // Place detected face around 38% from top (leaving lower area open for captions)
+  const targetY = facesFound > 0 ? 0.38 : 0.5;
+  const panY = dh > H + 2 ? clamp((2 * (cy * dh - targetY * H)) / (dh - H) - 1, -1, 1) : 0;
+
+  const panXPct = Math.round(panX * 100);
+  const panYPct = Math.round(panY * 100);
+  const note =
+    facesFound > 0
+      ? `Face locked · Zoom ${zoom.toFixed(2).replace(/0$/, "")}× · Pan ${panXPct >= 0 ? "+" : ""}${panXPct}%`
+      : `Subject centered · Zoom ${zoom.toFixed(2).replace(/0$/, "")}×`;
+
+  return { zoom, panX, panY, method, facesFound, note };
 }
