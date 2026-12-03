@@ -4,30 +4,30 @@
 /*  Design tokens                                                     */
 /* ------------------------------------------------------------------ */
 :root {
-  /* "Clean White": white is the default theme; dark only via the toggle. */
+  /* Pure White + Monochrome Black website */
   --bg: #ffffff;
-  --bg-alt: #f7f8fb;
-  --fg: #0b0d16;
-  --muted: #586074;
-  --subtle: #8a91a5;
+  --bg-alt: #fafafa;
+  --fg: #0a0a0a;
+  --muted: #525252;
+  --subtle: #737373;
   --card: #ffffff;
-  --card-alt: #f5f6fa;
-  --border: #e6e8f0;
-  --border-strong: #d0d4e2;
-  --accent: 15 23 42;
+  --card-alt: #f5f5f5;
+  --border: #e5e5e5;
+  --border-strong: #d4d4d4;
+  --accent: 10 10 10;
   --accent-fg: #ffffff;
-  --ring: 99 102 241;
-  --brand: #5b5cf0;
-  --brand-2: #8b5cf6;
-  --brand-fg: #4338ca;
-  --brand-soft: rgba(91, 92, 240, 0.08);
-  --brand-line: rgba(91, 92, 240, 0.35);
-  --brand-glow: rgba(91, 92, 240, 0.22);
-  --monitor: #f1f3f8;
-  --monitor-line: rgba(15, 23, 42, 0.045);
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-md: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -12px rgba(16, 24, 40, 0.12);
-  --shadow-lg: 0 2px 6px rgba(16, 24, 40, 0.05), 0 24px 48px -20px rgba(16, 24, 40, 0.18);
+  --ring: 10 10 10;
+  --brand: #0a0a0a;
+  --brand-2: #262626;
+  --brand-fg: #0a0a0a;
+  --brand-soft: rgba(10, 10, 10, 0.06);
+  --brand-line: rgba(10, 10, 10, 0.25);
+  --brand-glow: rgba(10, 10, 10, 0.14);
+  --monitor: #f5f5f5;
+  --monitor-line: rgba(10, 10, 10, 0.05);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.12);
+  --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.05), 0 24px 48px -20px rgba(0, 0, 0, 0.16);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -548,7 +548,7 @@ input[type="range"]:active::-webkit-slider-thumb {
 }
 
 .text-gradient {
-  background: linear-gradient(110deg, var(--brand), var(--brand-2) 55%, #ec4899);
+  background: linear-gradient(110deg, #000000, #404040);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -642,29 +642,52 @@ input[type="range"]:active::-webkit-slider-thumb {
 .animate-eq-4 { animation: eqBar4 0.9s infinite ease-in-out; }
 
 /* ------------------------------------------------------------------ */
-/*  VideoCut Studio: Always dark, futuristic Klap-style workspace     */
+/*  VideoCut Studio: Always dark monochrome Black & White workspace   */
 /* ------------------------------------------------------------------ */
 .ed-theme {
-  --bg: #07080d;
-  --bg-alt: #0b0d14;
-  --fg: #f8fafc;
-  --muted: #94a3b8;
-  --subtle: #64748b;
-  --card: #0d0f17;
-  --card-alt: #141724;
-  --border: #1e2235;
-  --border-strong: #2d334d;
-  --brand: #7c3aed;
-  --brand-2: #6366f1;
-  --brand-fg: #c4b5fd;
-  --brand-soft: rgba(124, 58, 237, 0.14);
-  --brand-line: rgba(124, 58, 237, 0.45);
-  --brand-glow: rgba(124, 58, 237, 0.34);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --bg: #050505;
+  --bg-alt: #0a0a0a;
+  --fg: #ffffff;
+  --muted: #a3a3a3;
+  --subtle: #737373;
+  --card: #0b0b0b;
+  --card-alt: #141414;
+  --border: #222222;
+  --border-strong: #363636;
+  --brand: #ffffff;
+  --brand-2: #e5e5e5;
+  --brand-fg: #ffffff;
+  --brand-soft: rgba(255, 255, 255, 0.1);
+  --brand-line: rgba(255, 255, 255, 0.35);
+  --brand-glow: rgba(255, 255, 255, 0.16);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
   --shadow-md: 0 12px 32px -14px rgba(0, 0, 0, 0.85);
   --shadow-lg: 0 28px 64px -24px rgba(0, 0, 0, 0.95);
   color: var(--fg);
   color-scheme: dark;
+}
+.ed-theme .btn-primary {
+  color: #050505;
+  background: #ffffff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 8px 24px -10px rgba(255, 255, 255, 0.25);
+}
+.ed-theme .btn-primary:hover:not(:disabled) {
+  background: #e5e5e5;
+  filter: none;
+}
+.ed-theme .check[data-on="true"] {
+  color: #050505;
+}
+.ed-theme .switch[data-on="true"]::after {
+  background: #050505;
+}
+.ed-theme input[type="range"]::-webkit-slider-thumb {
+  background: #0a0a0a;
+  border: 3px solid #ffffff;
+}
+.ed-theme input[type="range"]::-moz-range-thumb {
+  background: #0a0a0a;
+  border: 3px solid #ffffff;
 }
 html[data-embed] .ed-theme {
   --brand: #10b981;
@@ -674,15 +697,16 @@ html[data-embed] .ed-theme {
   --brand-line: rgba(52, 211, 153, 0.4);
   --brand-glow: rgba(52, 211, 153, 0.25);
 }
+html[data-embed] .ed-theme .btn-primary {
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--brand), var(--brand-2));
+}
 .ed-theme * { border-color: var(--border); }
 
 .editor-shell {
-  background-color: #05060a;
-  background-image:
-    radial-gradient(ellipse 65% 45% at 50% 0%, rgba(124, 58, 237, 0.16), transparent 70%),
-    radial-gradient(ellipse 40% 35% at 85% 95%, rgba(34, 211, 238, 0.08), transparent 70%),
-    radial-gradient(rgba(148, 163, 184, 0.1) 1px, transparent 1px);
-  background-size: auto, auto, 20px 20px;
+  background-color: #000000;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 /* /cutter/ is a full-screen app: never show the site header / footer behind it (no "home page" flash on refresh). */

@@ -119,7 +119,7 @@ const FIT_OPTIONS: { key: Fit; label: string; hint: string }[] = [
 
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const TEXT_COLORS = ["#ffffff", "#000000", "#fde047", "#f87171", "#34d399", "#60a5fa", "#f472b6"];
-const BG_COLORS = ["#000000", "#ffffff", "#111827", "#1e1b4b", "#064e3b"];
+const BG_COLORS = ["#000000", "#ffffff", "#171717", "#404040", "#737373"];
 const RESOLUTIONS = [
   { res: 1080, label: "1080p", hint: "Full HD" },
   { res: 720, label: "720p", hint: "Faster" },
@@ -698,7 +698,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       ctx.strokeStyle = "#ffffff";
       ctx.strokeRect(L.left - 4, L.top - 4, L.w + 8, L.h + 8);
       ctx.lineDashOffset = 5;
-      ctx.strokeStyle = "#5b5cf0";
+      ctx.strokeStyle = "#a3a3a3";
       ctx.strokeRect(L.left - 4, L.top - 4, L.w + 8, L.h + 8);
       ctx.restore();
     } else if (toolRef.current === "captions" && v.paused) {
@@ -711,7 +711,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
         ctx.strokeStyle = "#ffffff";
         ctx.strokeRect(B.left - 4, B.top - 4, B.w + 8, B.h + 8);
         ctx.lineDashOffset = 5;
-        ctx.strokeStyle = "#7c3aed";
+        ctx.strokeStyle = "#a3a3a3";
         ctx.strokeRect(B.left - 4, B.top - 4, B.w + 8, B.h + 8);
         ctx.restore();
       }
@@ -2376,7 +2376,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                   <SkipBack className="w-4 h-4" />
                 </button>
                 <button onClick={togglePlay} disabled={noPreview} className="btn btn-primary w-9 h-9 rounded-full p-0 shrink-0" aria-label={playing ? "Pause" : "Play"} title="Play / pause (Space)">
-                  {playing ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white ml-0.5" />}
+                  {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
                 </button>
                 <button onClick={() => seek((segs[segs.length - 1]?.end ?? duration) - 0.05)} className="ed-btn w-8 h-8 hidden sm:inline-flex" aria-label="Go to end" title="Go to end">
                   <SkipForward className="w-4 h-4" />

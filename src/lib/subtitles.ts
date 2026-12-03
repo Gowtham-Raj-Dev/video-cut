@@ -115,26 +115,26 @@ export const CAPTION_PRESETS: CaptionPresetMeta[] = [
       size: 4.5,
       uppercase: false,
       color: "#ffffff",
-      highlightColor: "#ffffff",
-      bgColor: "#5b5cf0",
-      bgOpacity: 0.92,
+      highlightColor: "#000000",
+      bgColor: "#ffffff",
+      bgOpacity: 0.96,
       strokeWidth: 0.14,
       animation: "pill",
     },
   },
   {
     id: "neon-cyber",
-    label: "Neon Cyber",
-    hint: "Futuristic glow",
+    label: "White Glow",
+    hint: "High contrast glow",
     patch: {
       preset: "neon-cyber",
       font: "space",
       size: 4.8,
       uppercase: true,
-      color: "#e2e8f0",
-      highlightColor: "#22d3ee",
-      bgColor: "#0f172a",
-      bgOpacity: 0.45,
+      color: "#d4d4d4",
+      highlightColor: "#ffffff",
+      bgColor: "#0a0a0a",
+      bgOpacity: 0.65,
       strokeWidth: 0.12,
       animation: "glow",
     },
@@ -549,7 +549,7 @@ export function drawCaptionCue(
         ctx.strokeText(item.text, 0, 0);
       }
 
-      ctx.fillStyle = isActive && style.animation !== "pill" ? style.highlightColor : style.color;
+      ctx.fillStyle = isActive ? style.highlightColor : style.color;
       ctx.fillText(item.text, 0, 0);
       ctx.restore();
 
