@@ -76,7 +76,7 @@ import {
   textVisible,
 } from "@/lib/editor";
 import { CaptionsPanel } from "@/components/CaptionsPanel";
-import { WhisperModelId, autoTranscribeVideo, extractMonoAudio16k } from "@/lib/ai-transcribe";
+import { WhisperModelId, autoTranscribeVideo, cancelTranscribe, extractMonoAudio16k } from "@/lib/ai-transcribe";
 import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
 import { CaptionStyle, SubtitleCue, captionBounds, exportSrt } from "@/lib/subtitles";
 import { EmbedClip, UTUBEFLOW_TAB, UTUBEFLOW_URL, isAllowedParent, isEmbedRequested } from "@/lib/embed";
@@ -1094,13 +1094,26 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
       provider: "local" | "groq" | "openai";
       apiKey: string;
       task: "transcribe" | "translate";
+      scope?: "part" | "full";
     }): Promise<SubtitleCue[] | null> => {
       const e = editRef.current;
       if (!file || !e) return null;
+      const sorted = sortedSegs(e.segs);
+      const cur = sorted.find((s) => s.id === selSeg) ?? sorted.find((s) => time >= s.start && time < s.end) ?? sorted[0];
+      const usePart = opts.scope === "part" && sorted.length > 1 && cur;
+      const startSec = usePart ? cur.start : undefined;
+      const endSec = usePart ? cur.end : undefined;
+
+      const mergeRange = (existing: SubtitleCue[], fresh: SubtitleCue[]) => {
+        if (!usePart || startSec === undefined || endSec === undefined) return fresh;
+        const outside = existing.filter((c) => c.end <= startSec + 0.05 || c.start >= endSec - 0.05);
+        return [...outside, ...fresh].sort((a, b) => a.start - b.start);
+      };
+
       setTranscribing(true);
       setAiError("");
       setAiProgress(0);
-      setAiStatus("Starting AI audio reader…");
+      setAiStatus("Preparing audio…");
       try {
         const out = await autoTranscribeVideo({
           file,
@@ -1110,19 +1123,31 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
           provider: opts.provider,
           apiKey: opts.apiKey,
           task: opts.task,
+          startSec,
+          endSec,
           maxWordsPerLine: e.captionStyle.maxWordsPerLine,
           onStatus: setAiStatus,
           onProgress: setAiProgress,
+          onPartial: (partial) => {
+            const curEdit = editRef.current;
+            if (!curEdit) return;
+            setEdit({
+              ...curEdit,
+              subtitles: mergeRange(curEdit.subtitles, partial),
+              captionStyle: { ...curEdit.captionStyle, enabled: true },
+            });
+          },
         });
-        if (out.audioSamples) audioSamplesRef.current = out.audioSamples;
+        if (out.audioSamples && !usePart) audioSamplesRef.current = out.audioSamples;
         const latest = editRef.current ?? e;
+        const merged = mergeRange(latest.subtitles, out.cues);
         change({
           ...latest,
-          subtitles: out.cues,
+          subtitles: merged,
           captionStyle: { ...latest.captionStyle, enabled: true },
         });
-        setAiStatus(`Done! ${out.cues.length} caption cues added.`);
-        return out.cues;
+        setAiStatus(out.aborted ? `Stopped · kept ${merged.length} cues.` : `Done! ${merged.length} caption cues ready.`);
+        return merged;
       } catch (err: any) {
         setAiError(err?.message || "Could not transcribe audio.");
         return null;
@@ -1130,7 +1155,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
         setTranscribing(false);
       }
     },
-    [file, change],
+    [file, selSeg, time, change, setEdit],
   );
 
   const runViralFinder = useCallback(
@@ -1966,7 +1991,13 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                       aiStatus={aiStatus}
                       aiProgress={aiProgress}
                       aiError={aiError}
+                      activeRange={
+                        multi && activeSeg
+                          ? { label: `Part ${segs.indexOf(activeSeg) + 1}`, start: activeSeg.start, end: activeSeg.end }
+                          : null
+                      }
                       onTranscribe={runTranscribe}
+                      onCancelTranscribe={cancelTranscribe}
                       onUpdateCues={(subtitles, key) => change({ subtitles }, key)}
                       onUpdateStyle={(patch, key) => change({ captionStyle: { ...edit.captionStyle, ...patch } }, key)}
                       onSeek={seek}

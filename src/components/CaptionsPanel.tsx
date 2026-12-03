@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Wand2,
@@ -30,7 +31,7 @@ import {
   resolveCaptionFontFamily,
   syncWordsTiming,
 } from "@/lib/subtitles";
-import { formatTimeWithMs } from "@/lib/formatters";
+import { formatTime, formatTimeWithMs } from "@/lib/formatters";
 
 const TEXT_COLORS = ["#ffffff", "#fde047", "#4ade80", "#22d3ee", "#f472b6", "#fb7185", "#000000"];
 const ANIMATIONS: { id: CaptionAnimation; label: string }[] = [
@@ -50,13 +51,16 @@ export interface CaptionsPanelProps {
   aiStatus: string;
   aiProgress: number;
   aiError: string;
+  activeRange?: { label: string; start: number; end: number } | null;
   onTranscribe: (opts: {
     language: string;
     modelId: WhisperModelId;
     provider: "local" | "groq" | "openai";
     apiKey: string;
     task: "transcribe" | "translate";
+    scope: "part" | "full";
   }) => void;
+  onCancelTranscribe: () => void;
   onUpdateCues: (cues: SubtitleCue[], key?: string) => void;
   onUpdateStyle: (patch: Partial<CaptionStyle>, key?: string) => void;
   onSeek: (srcTime: number) => void;
@@ -74,7 +78,9 @@ export function CaptionsPanel({
   aiStatus,
   aiProgress,
   aiError,
+  activeRange,
   onTranscribe,
+  onCancelTranscribe,
   onUpdateCues,
   onUpdateStyle,
   onSeek,
@@ -84,6 +90,7 @@ export function CaptionsPanel({
   const [task, setTask] = useState<"transcribe" | "translate">("transcribe");
   const [provider, setProvider] = useState<"local" | "groq" | "openai">("local");
   const [modelId, setModelId] = useState<WhisperModelId>("Xenova/whisper-tiny");
+  const [scope, setScope] = useState<"part" | "full">(activeRange ? "part" : "full");
   const [apiKey, setApiKey] = useState("");
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
@@ -291,19 +298,49 @@ export function CaptionsPanel({
               </label>
             )}
 
+            {activeRange && (
+              <div className="space-y-1.5">
+                <span className="label">Transcribe Scope</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-active={scope === "part"}
+                    onClick={() => setScope("part")}
+                    className="option py-2 px-2 text-center"
+                  >
+                    <span className="block text-[11px] font-bold text-[color:var(--fg)] truncate">{activeRange.label}</span>
+                    <span className="block text-[9px] text-[color:var(--muted)]">{formatTime(activeRange.end - activeRange.start)} · Fast</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-active={scope === "full"}
+                    onClick={() => setScope("full")}
+                    className="option py-2 px-2 text-center"
+                  >
+                    <span className="block text-[11px] font-bold text-[color:var(--fg)]">Full Video</span>
+                    <span className="block text-[9px] text-[color:var(--muted)]">{formatTime(duration)}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {transcribing && (
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between text-[11px]">
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-[color:var(--fg)] font-medium truncate">{aiStatus || "Processing…"}</span>
-                  {aiProgress > 0 && <span className="font-mono text-[color:var(--brand-fg)]">{aiProgress}%</span>}
+                  <span className="font-mono text-[color:var(--brand-fg)] shrink-0">{aiProgress}%</span>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-[color:var(--card)] overflow-hidden">
                   <div
                     className="h-full rounded-full progress-stripes"
-                    style={{ width: `${Math.max(12, aiProgress || 35)}%`, backgroundColor: "var(--brand)" }}
+                    style={{ width: `${Math.max(6, aiProgress)}%`, backgroundColor: "var(--brand)", transition: "width 0.3s ease" }}
                   />
                 </div>
               </div>
+            )}
+
+            {!transcribing && aiStatus && !aiError && (
+              <div className="text-[11px] font-medium text-emerald-400 px-1">{aiStatus}</div>
             )}
 
             {aiError && (
@@ -312,15 +349,27 @@ export function CaptionsPanel({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={transcribing || (provider !== "local" && !apiKey.trim())}
-              onClick={() => onTranscribe({ language, modelId, provider, apiKey, task })}
-              className="btn btn-primary h-10 w-full text-xs"
-            >
-              {transcribing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-              {transcribing ? "Reading Audio…" : cues.length ? "Re-Generate Captions" : "Auto-Read & Add Subtitles"}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={transcribing || (provider !== "local" && !apiKey.trim())}
+                onClick={() => onTranscribe({ language, modelId, provider, apiKey, task, scope: activeRange ? scope : "full" })}
+                className="btn btn-primary h-10 flex-1 text-xs"
+              >
+                {transcribing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                {transcribing ? "Reading Audio…" : cues.length ? "Re-Generate Captions" : "Auto-Read & Add Subtitles"}
+              </button>
+              {transcribing && (
+                <button
+                  type="button"
+                  onClick={onCancelTranscribe}
+                  className="btn btn-secondary h-10 px-3 text-xs shrink-0 hover:!text-rose-400"
+                  title="Stop and keep captions generated so far"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" /> Stop
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-2">
