@@ -2,6 +2,8 @@ import { getFFmpegInstance } from "@/lib/ffmpeg-processor";
 import { SubtitleCue, SubtitleWord, newCueId, rechunkCues, syncWordsTiming } from "@/lib/subtitles";
 
 export type WhisperModelId =
+  | "santhosh63/whisper-tamil-medium-web"
+  | "onnx-community/whisper-large-v3-turbo"
   | "Xenova/whisper-small"
   | "Xenova/whisper-base"
   | "Xenova/whisper-tiny"
@@ -132,8 +134,9 @@ export function getLanguageLabel(id?: string): string {
 
 export function pickDefaultWhisperModel(language: string): WhisperModelId {
   if (language === "english") return "Xenova/whisper-tiny.en";
-  // Multilingual Base gives dramatically better Tamil / Hindi / Kannada / Telugu recognition than tiny while staying ~75MB.
-  return "Xenova/whisper-base";
+  // Dedicated Tamil fine-tuned Whisper (vasista22/whisper-tamil-medium ONNX, cached once in browser)
+  if (language === "tamil") return "santhosh63/whisper-tamil-medium-web";
+  return "Xenova/whisper-small";
 }
 
 function fmtClock(sec: number): string {
@@ -288,12 +291,33 @@ export async function extractMonoAudio16k(
           return new Float32Array(rawChan);
         }
 
-        // Resample ONLY the requested [clipStart, clipEnd] window cleanly
+        // Resample ONLY [clipStart, clipEnd] with vocal-clarity EQ (cuts heavy bass/hiss, lifts speech formants)
         const len = Math.ceil(clipDur * 16000);
         const offline = new OfflineAudioContext(1, len, 16000);
         const src = offline.createBufferSource();
         src.buffer = decoded;
-        src.connect(offline.destination);
+
+        const hp = offline.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = 120;
+        hp.Q.value = 0.7;
+
+        const presence = offline.createBiquadFilter();
+        presence.type = "peaking";
+        presence.frequency.value = 2150;
+        presence.Q.value = 0.7;
+        presence.gain.value = 4.0;
+
+        const lp = offline.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 7200;
+        lp.Q.value = 0.7;
+
+        src.connect(hp);
+        hp.connect(presence);
+        presence.connect(lp);
+        lp.connect(offline.destination);
+
         src.start(0, clipStart, clipDur);
         const rendered = await offline.startRendering();
         return new Float32Array(rendered.getChannelData(0));
@@ -317,7 +341,24 @@ export async function extractMonoAudio16k(
     if (startSec !== undefined && endSec !== undefined && endSec > startSec) {
       args.push("-ss", startSec.toFixed(3), "-t", (endSec - startSec).toFixed(3));
     }
-    args.push("-i", inName, "-map", `0:a:${trk}`, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", outName);
+    args.push(
+      "-i",
+      inName,
+      "-map",
+      `0:a:${trk}`,
+      "-vn",
+      "-af",
+      "highpass=f=120,equalizer=f=2150:width_type=o:width=1.4:g=4,lowpass=f=7200",
+      "-ac",
+      "1",
+      "-ar",
+      "16000",
+      "-c:a",
+      "pcm_s16le",
+      "-f",
+      "wav",
+      outName,
+    );
     await ffmpeg.exec(args);
     const wavBytes = (await ffmpeg.readFile(outName)) as Uint8Array;
     return parseWavPcm16(wavBytes);

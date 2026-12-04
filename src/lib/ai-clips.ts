@@ -446,7 +446,8 @@ export function findViralClips(
     .filter((c) => c.end > startBound + 0.05 && c.start < endBound - 0.05)
     .sort((a, b) => a.start - b.start);
 
-  if (rangeSpan <= 8) {
+  // If the selected range is already Short-length (<=75s) and no explicit count was forced, keep it as 1 clean Short.
+  if (rangeSpan <= 75 && (!opts.clipCount || opts.clipCount === "auto")) {
     const scored = scoreWindow(0, sortedCues, startBound, endBound, startBound, rangeSpan, energy, mode, opts.language, opts.sourceTitle);
     return [
       {

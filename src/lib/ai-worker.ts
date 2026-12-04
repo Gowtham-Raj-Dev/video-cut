@@ -38,8 +38,19 @@ async function isModelCached(modelId: string): Promise<boolean> {
   }
 }
 
-async function getTranscriber(modelId: string) {
-  if (cachedPipeline && cachedModelId === modelId) return cachedPipeline;
+async function getWebGpuInfo(): Promise<{ available: boolean; fp16: boolean }> {
+  try {
+    if (typeof navigator === "undefined" || !("gpu" in navigator)) return { available: false, fp16: false };
+    const adapter = await (navigator as any).gpu?.requestAdapter?.();
+    if (!adapter) return { available: false, fp16: false };
+    return { available: true, fp16: Boolean(adapter.features?.has?.("shader-f16")) };
+  } catch {
+    return { available: false, fp16: false };
+  }
+}
+
+async function getTranscriber(modelId: string): Promise<{ transcriber: any; activeModelId: string }> {
+  if (cachedPipeline && cachedModelId === modelId) return { transcriber: cachedPipeline, activeModelId: cachedModelId };
 
   env.remoteHost = "https://huggingface.co/";
   const onnxWasm = (env as any)?.backends?.onnx?.wasm;
@@ -62,30 +73,58 @@ async function getTranscriber(modelId: string) {
     }
   };
 
-  // Use quantized q8 WASM weights (4x smaller download & reliable SIMD kernels; q8 on WebGPU falls back slowly).
-  const loadWithHost = async (host: string) => {
+  const gpu = await getWebGpuInfo();
+
+  const tryLoadModel = async (targetId: string, host: string) => {
     env.remoteHost = host;
-    return await pipeline("automatic-speech-recognition", modelId, {
+    // Fast WebGPU quantized variants for models that provide q4/fp16 ONNX files
+    if (gpu.available && targetId === "onnx-community/whisper-large-v3-turbo") {
+      try {
+        return await pipeline("automatic-speech-recognition", targetId, {
+          device: "webgpu",
+          dtype: gpu.fp16 ? "q4f16" : "q4",
+          progress_callback,
+        } as any);
+      } catch {
+        // Fall through to WASM q8
+      }
+    }
+    if (gpu.available && targetId === "santhosh63/whisper-tamil-medium-web") {
+      try {
+        return await pipeline("automatic-speech-recognition", targetId, {
+          device: "webgpu",
+          dtype: gpu.fp16 ? { encoder_model: "fp16", decoder_model_merged: "q4" } : { encoder_model: "q8", decoder_model_merged: "q4" },
+          progress_callback,
+        } as any);
+      } catch {
+        // Fall through to WASM q8
+      }
+    }
+    return await pipeline("automatic-speech-recognition", targetId, {
       device: "wasm",
       dtype: "q8",
       progress_callback,
     } as any);
   };
 
+  let activeModelId = modelId;
   try {
-    cachedPipeline = await loadWithHost("https://huggingface.co/");
+    cachedPipeline = await tryLoadModel(modelId, "https://huggingface.co/");
   } catch (err: any) {
     const msg = String(err?.message || err || "");
     if (/fetch|network|failed/i.test(msg)) {
-      // Retry via HuggingFace mirror if primary CDN is blocked or unreachable
-      cachedPipeline = await loadWithHost("https://hf-mirror.com/");
+      cachedPipeline = await tryLoadModel(modelId, "https://hf-mirror.com/");
+    } else if (modelId !== "Xenova/whisper-small") {
+      // Graceful fallback if the browser hits WASM memory limits on Medium/Turbo
+      activeModelId = "Xenova/whisper-small";
+      cachedPipeline = await tryLoadModel(activeModelId, "https://huggingface.co/");
     } else {
       throw err;
     }
   }
 
-  cachedModelId = modelId;
-  return cachedPipeline;
+  cachedModelId = activeModelId;
+  return { transcriber: cachedPipeline, activeModelId };
 }
 
 function sliceStats(samples: Float32Array): { rms: number; peak: number; activeRatio: number } {
@@ -149,12 +188,140 @@ const HALLUCINATIONS = [
   "mbc",
 ];
 
+/** Collapses accidental hallucinated word/phrase loops (>=3 repeats) without corrupting UTF-8 BPE syllables. */
+function collapseWordLoops(text: string): string {
+  const words = text.trim().split(/\s+/);
+  if (words.length < 3) return text.trim();
+  const out: string[] = [];
+  let repeat = 0;
+  for (let i = 0; i < words.length; i++) {
+    if (i > 0 && words[i] === words[i - 1]) {
+      repeat++;
+      if (repeat >= 2) continue;
+    } else {
+      repeat = 0;
+    }
+    out.push(words[i]);
+  }
+  return out.join(" ");
+}
+
+/**
+ * Splits an audio range [wStart, wEnd] into crisp acoustic voice-activity phrase segments (2s-11s)
+ * separated by natural pauses, with 250ms pre/post padding so Tamil consonants and endings are never clipped.
+ */
+function detectVadPhraseSlices(
+  audio: Float32Array,
+  wStart: number,
+  wEnd: number,
+  sampleRate = 16000,
+): Array<{ startSample: number; endSample: number }> {
+  const hop = 800; // 50ms frame
+  const span = wEnd - wStart;
+  if (span <= sampleRate * 11) {
+    return [{ startSample: wStart, endSample: wEnd }];
+  }
+
+  const rmsFrames: number[] = [];
+  for (let p = wStart; p < wEnd; p += hop) {
+    const end = Math.min(wEnd, p + hop);
+    let sum = 0;
+    let cnt = 0;
+    for (let j = p; j < end; j += 4) {
+      const v = audio[j];
+      sum += v * v;
+      cnt++;
+    }
+    rmsFrames.push(Math.sqrt(sum / Math.max(1, cnt)));
+  }
+
+  const sortedRms = [...rmsFrames].sort((a, b) => a - b);
+  const floor = sortedRms[Math.floor(sortedRms.length * 0.2)] ?? 0.002;
+  const median = sortedRms[Math.floor(sortedRms.length * 0.5)] ?? 0.008;
+  const thresh = Math.max(0.0032, Math.min(0.032, floor * 1.85 + (median - floor) * 0.25));
+
+  const minSilenceFrames = 8; // 400ms pause
+  const padFrames = 5; // 250ms pre/post pad
+  const maxFrames = 220; // 11s max phrase for razor-sharp timing
+  const minSplitFrames = 80; // 4s min before splitting long continuous singing/speech
+
+  const active = rmsFrames.map((r) => r >= thresh);
+  // Bridge tiny <400ms dips inside spoken words
+  let gap = 0;
+  for (let i = 0; i < active.length; i++) {
+    if (!active[i]) {
+      gap++;
+    } else {
+      if (gap > 0 && gap < minSilenceFrames && i - gap > 0) {
+        for (let g = i - gap; g < i; g++) active[g] = true;
+      }
+      gap = 0;
+    }
+  }
+
+  const rawRuns: Array<{ f0: number; f1: number }> = [];
+  let inRun = false;
+  let runStart = 0;
+  for (let i = 0; i < active.length; i++) {
+    if (active[i] && !inRun) {
+      inRun = true;
+      runStart = i;
+    } else if (!active[i] && inRun) {
+      inRun = false;
+      if (i - runStart >= 10) rawRuns.push({ f0: runStart, f1: i });
+    }
+  }
+  if (inRun && active.length - runStart >= 10) {
+    rawRuns.push({ f0: runStart, f1: active.length });
+  }
+
+  if (!rawRuns.length) {
+    // Fallback: fixed 12s slices if continuous uniform music/audio
+    const fallback: Array<{ startSample: number; endSample: number }> = [];
+    const step = 12 * sampleRate;
+    for (let s = wStart; s < wEnd; s += step) {
+      fallback.push({ startSample: s, endSample: Math.min(wEnd, s + step) });
+    }
+    return fallback;
+  }
+
+  const out: Array<{ startSample: number; endSample: number }> = [];
+  for (const r of rawRuns) {
+    let curStart = Math.max(0, r.f0 - padFrames);
+    const runEnd = Math.min(rmsFrames.length, r.f1 + padFrames);
+
+    while (runEnd - curStart > maxFrames) {
+      // Split at quietest local vocal dip between 4s and 11s
+      let bestIdx = curStart + maxFrames;
+      let bestVal = Infinity;
+      for (let k = curStart + minSplitFrames; k <= Math.min(runEnd - 12, curStart + maxFrames); k++) {
+        if (rmsFrames[k] < bestVal) {
+          bestVal = rmsFrames[k];
+          bestIdx = k;
+        }
+      }
+      out.push({
+        startSample: Math.max(wStart, wStart + curStart * hop),
+        endSample: Math.min(wEnd, wStart + bestIdx * hop),
+      });
+      curStart = Math.max(curStart + 20, bestIdx - 2);
+    }
+
+    const s0 = Math.max(wStart, wStart + curStart * hop);
+    const s1 = Math.min(wEnd, wStart + runEnd * hop);
+    if (s1 - s0 >= sampleRate * 0.5) {
+      out.push({ startSample: s0, endSample: s1 });
+    }
+  }
+  return out;
+}
+
 /**
  * Strips hallucinations and foreign-script drift when a specific language is selected,
  * while preserving valid target-script + mixed English loanwords (e.g. Tanglish).
  */
 function filterByTargetLanguage(raw: string, language: string): string {
-  const text = raw.replace(/\s+/g, " ").trim();
+  const text = collapseWordLoops(raw.replace(/\s+/g, " ").trim());
   if (!text) return "";
   const lower = text.toLowerCase();
   if (HALLUCINATIONS.some((h) => lower === h || lower.includes(h))) return "";
@@ -231,7 +398,7 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
   aborted = false;
   try {
     self.postMessage({ type: "status", text: "Loading AI voice model…", progress: 0 });
-    const transcriber = await getTranscriber(msg.modelId);
+    const { transcriber, activeModelId } = await getTranscriber(msg.modelId);
     if (aborted) {
       self.postMessage({ type: "done", chunks: [], aborted: true });
       return;
@@ -241,25 +408,19 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
     const totalSamples = msg.audio.length;
     const totalSec = totalSamples / sampleRate;
     const baseOffset = msg.baseOffsetSec ?? 0;
-    const isEnglishOnly = msg.modelId.endsWith(".en");
+    const isEnglishOnly = activeModelId.endsWith(".en");
+    const isFineTunedTamil = activeModelId === "santhosh63/whisper-tamil-medium-web";
 
-    // 28s slices maximize Whisper's fixed 30s mel encoder window (fewer passes for 5+ min videos)
-    const sliceDurDefault = 28;
+    // Split by acoustic speech pauses (VAD phrase slices, 2-11s) so captions lock cleanly to vocals & skip BGM breaks
     const slices: Array<{ startSample: number; endSample: number }> = [];
     if (msg.windows && msg.windows.length > 0) {
       for (const w of msg.windows) {
         const wStart = Math.max(0, Math.floor(w.startSec * sampleRate));
         const wEnd = Math.min(totalSamples, Math.ceil(w.endSec * sampleRate));
-        const step = sliceDurDefault * sampleRate;
-        for (let s = wStart; s < wEnd; s += step) {
-          slices.push({ startSample: s, endSample: Math.min(wEnd, s + step) });
-        }
+        slices.push(...detectVadPhraseSlices(msg.audio, wStart, wEnd, sampleRate));
       }
     } else {
-      const sliceSamples = sliceDurDefault * sampleRate;
-      for (let s = 0; s < totalSamples; s += sliceSamples) {
-        slices.push({ startSample: s, endSample: Math.min(totalSamples, s + sliceSamples) });
-      }
+      slices.push(...detectVadPhraseSlices(msg.audio, 0, totalSamples, sampleRate));
     }
 
     const plannedSec = slices.reduce((acc, s) => acc + (s.endSample - s.startSample) / sampleRate, 0) || totalSec;
@@ -268,7 +429,7 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
     let lockedLang = msg.language && msg.language !== "auto" ? msg.language : "";
     let detectedLang = lockedLang || "";
 
-    self.postMessage({ type: "status", text: `Listening to voice (0 / ${slices.length} slices)…`, progress: 1 });
+    self.postMessage({ type: "status", text: `Listening to voice (0 / ${slices.length} phrases)…`, progress: 1 });
 
     for (let i = 0; i < slices.length; i++) {
       if (aborted) break;
@@ -279,20 +440,23 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
       const sliceDur = sliceEndSec - sliceStartSec;
       const { rms, peak, activeRatio } = sliceStats(rawSlice);
 
-      if (rawSlice.length >= 1600 && rms >= 0.0022 && (activeRatio >= 0.04 || peak >= 0.015)) {
+      if (rawSlice.length >= 1600 && rms >= 0.002 && (activeRatio >= 0.04 || peak >= 0.015)) {
         const slice = normalizeSlice(rawSlice, rms, peak);
         const activeLang = lockedLang || (msg.language !== "auto" ? msg.language : "");
         const isIndic = ["tamil", "hindi", "telugu", "kannada", "malayalam"].includes(activeLang);
 
-        // Segment-level timestamps skip slow DTW cross-attention tensors (~3x faster on CPU WASM).
-        // Per-word highlighting is interpolated cleanly inside chunksToCues.
+        // NOTE: Never pass no_repeat_ngram_size for Tamil/Indic (UTF-8 BPE syllables repeat 3-4 byte tokens!),
+        // and avoid forcing max_new_tokens when return_timestamps is enabled so _generate_with_seek stays active.
         const baseOpts: Record<string, unknown> = {
-          return_timestamps: true,
-          max_new_tokens: 192,
+          return_timestamps: isFineTunedTamil ? false : true,
           condition_on_prev_tokens: false,
-          no_repeat_ngram_size: isIndic ? 4 : 3,
-          repetition_penalty: 1.06,
         };
+        if (isFineTunedTamil) {
+          baseOpts.max_new_tokens = 128;
+        }
+        if (!isIndic) {
+          baseOpts.no_repeat_ngram_size = 3;
+        }
         if (!isEnglishOnly) {
           if (activeLang) baseOpts.language = activeLang;
           baseOpts.task = msg.task;
@@ -301,7 +465,7 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
         const res: any = await transcriber(slice, baseOpts);
 
         const rawChunks: Array<{ text: string; timestamp: [number, number | null] }> =
-          Array.isArray(res?.chunks) && res.chunks.length
+          !isFineTunedTamil && Array.isArray(res?.chunks) && res.chunks.length
             ? res.chunks
             : res?.text?.trim()
               ? [{ text: String(res.text).trim(), timestamp: [0, sliceDur] }]

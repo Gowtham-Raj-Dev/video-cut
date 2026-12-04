@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import { CustomSelect } from "@/components/CustomSelect";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
-import { estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
 import { Aspect, Fit, defaultEdit, drawFrame, outputDims } from "@/lib/editor";
 import { formatTime } from "@/lib/formatters";
@@ -85,8 +84,10 @@ const MODE_META: Record<
 };
 
 type EngineOptionId =
-  | "local-base"
+  | "local-tamil"
+  | "local-turbo"
   | "local-small"
+  | "local-base"
   | "local-tiny"
   | "local-tiny-en"
   | "groq"
@@ -215,10 +216,6 @@ export function CreateShortsModal({
   const [customTemplates, setCustomTemplates] = useState<CustomCaptionTemplate[]>([]);
 
   const [moments, setMoments] = useState<MomentsMode>(initialConfig?.moments ?? "best");
-  const [clipCount, setClipCount] = useState<number | "auto">(initialConfig?.clipCount ?? "auto");
-  const [customCount, setCustomCount] = useState(10);
-  const [shortsLength, setShortsLength] = useState<number | "auto">(initialConfig?.shortsLength ?? "auto");
-  const [customLen, setCustomLen] = useState(30);
   const [rangeStart, setRangeStart] = useState<number>(() => Math.max(0, initialConfig?.rangeStart ?? 0));
   const [rangeEnd, setRangeEnd] = useState<number>(() =>
     Math.min(duration, Math.max(1, initialConfig?.rangeEnd ?? duration)),
@@ -319,8 +316,10 @@ export function CreateShortsModal({
       .then((keys) => {
         const urls = keys.map((k) => k.url);
         const ids: WhisperModelId[] = [
-          "Xenova/whisper-base",
+          "santhosh63/whisper-tamil-medium-web",
+          "onnx-community/whisper-large-v3-turbo",
           "Xenova/whisper-small",
+          "Xenova/whisper-base",
           "Xenova/whisper-tiny",
           "Xenova/whisper-tiny.en",
         ];
@@ -466,7 +465,7 @@ export function CreateShortsModal({
     setSourceLanguage(lang);
     if (provider === "local") {
       try {
-        const saved = localStorage.getItem(`videocut_lang_model_${lang}`) as WhisperModelId | null;
+        const saved = localStorage.getItem(`videocut_lang_model_v2_${lang}`) as WhisperModelId | null;
         if (saved) {
           setModelId(saved);
           return;
@@ -481,13 +480,17 @@ export function CreateShortsModal({
       ? "groq"
       : provider === "openai"
         ? "openai"
-        : modelId === "Xenova/whisper-small"
-          ? "local-small"
-          : modelId === "Xenova/whisper-tiny"
-            ? "local-tiny"
-            : modelId === "Xenova/whisper-tiny.en"
-              ? "local-tiny-en"
-              : "local-base";
+        : modelId === "santhosh63/whisper-tamil-medium-web"
+          ? "local-tamil"
+          : modelId === "onnx-community/whisper-large-v3-turbo"
+            ? "local-turbo"
+            : modelId === "Xenova/whisper-small"
+              ? "local-small"
+              : modelId === "Xenova/whisper-tiny"
+                ? "local-tiny"
+                : modelId === "Xenova/whisper-tiny.en"
+                  ? "local-tiny-en"
+                  : "local-base";
 
   const handleEngineOptionChange = (val: string) => {
     if (val === "groq" || val === "openai") {
@@ -496,16 +499,20 @@ export function CreateShortsModal({
     }
     setProvider("local");
     const nextModel: WhisperModelId =
-      val === "local-small"
-        ? "Xenova/whisper-small"
-        : val === "local-tiny"
-          ? "Xenova/whisper-tiny"
-          : val === "local-tiny-en"
-            ? "Xenova/whisper-tiny.en"
-            : "Xenova/whisper-base";
+      val === "local-tamil"
+        ? "santhosh63/whisper-tamil-medium-web"
+        : val === "local-turbo"
+          ? "onnx-community/whisper-large-v3-turbo"
+          : val === "local-small"
+            ? "Xenova/whisper-small"
+            : val === "local-tiny"
+              ? "Xenova/whisper-tiny"
+              : val === "local-tiny-en"
+                ? "Xenova/whisper-tiny.en"
+                : "Xenova/whisper-base";
     setModelId(nextModel);
     try {
-      localStorage.setItem(`videocut_lang_model_${sourceLanguage}`, nextModel);
+      localStorage.setItem(`videocut_lang_model_v2_${sourceLanguage}`, nextModel);
     } catch {}
   };
 
@@ -550,12 +557,6 @@ export function CreateShortsModal({
     setEndDraft(formatTime(clamped));
   };
 
-  const estimatedTotal = useMemo(() => {
-    if (mode !== "shorts") return 1;
-    if (clipCount !== "auto") return clipCount;
-    return estimateShortsCount(rangeDuration, shortsLength, moments);
-  }, [mode, clipCount, moments, shortsLength, rangeDuration]);
-
   const pagePresets = useMemo(() => {
     const start = pageIdx * 9;
     return CAPTION_PRESETS.slice(start, start + 9);
@@ -580,8 +581,8 @@ export function CreateShortsModal({
       mode,
       sourceLanguage,
       moments,
-      clipCount: clipCount === "auto" ? "auto" : Math.max(1, Math.min(50, clipCount)),
-      shortsLength: shortsLength === "auto" ? "auto" : Math.max(10, Math.min(180, shortsLength)),
+      clipCount: "auto",
+      shortsLength: "auto",
       rangeStart: isCustomRange ? rangeStart : 0,
       rangeEnd: isCustomRange ? rangeEnd : duration,
       aspect,
@@ -954,26 +955,36 @@ export function CreateShortsModal({
                   onChange={handleEngineOptionChange}
                   options={[
                     {
-                      value: "local-base",
-                      label: `Browser Base · Fast${cachedModels["Xenova/whisper-base"] ? " ✓" : " (~75MB)"}`,
-                      hint: "Recommended · Good Tamil & multi-language, ~3x faster than Small",
+                      value: "local-tamil",
+                      label: `Tamil Fine-Tuned AI${cachedModels["santhosh63/whisper-tamil-medium-web"] ? " ✓" : " (~740MB)"}`,
+                      hint: "Dedicated Tamil speech & lyrics model · 1-time download",
+                    },
+                    {
+                      value: "local-turbo",
+                      label: `Large-v3 Turbo${cachedModels["onnx-community/whisper-large-v3-turbo"] ? " ✓" : " (~540MB)"}`,
+                      hint: "High Tamil & English accuracy · Fast on WebGPU",
                     },
                     {
                       value: "local-small",
-                      label: `Browser Small · Max Quality${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
-                      hint: "Slowest on CPU (~2-3x longer) · Highest Tamil nuance",
+                      label: `Browser Small · Balanced${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
+                      hint: "Good Tamil/Indic speech · Faster download than Medium",
+                    },
+                    {
+                      value: "local-base",
+                      label: `Browser Base · Light${cachedModels["Xenova/whisper-base"] ? " ✓" : " (~75MB)"}`,
+                      hint: "Lightweight multi-language · Fast on slower laptops",
                     },
                     {
                       value: "local-tiny",
                       label: `Browser Tiny · Ultra-Fast${cachedModels["Xenova/whisper-tiny"] ? " ✓" : " (~40MB)"}`,
-                      hint: "Quickest local scan · Best for clear speech / fast preview",
+                      hint: "Quickest scan (~40MB 1-time)",
                     },
                     {
                       value: "local-tiny-en",
                       label: `Browser English · Fast${cachedModels["Xenova/whisper-tiny.en"] ? " ✓" : " (~40MB)"}`,
-                      hint: "Free · Crisp & fast English only (downloads once)",
+                      hint: "Crisp & fast English only (downloads once)",
                     },
-                    { value: "groq", label: "Groq Whisper Large v3 (Instant)", hint: "5 min video finishes in ~5 sec · Best Tamil accuracy (free API key)" },
+                    { value: "groq", label: "Groq Whisper Large v3 (Instant)", hint: "5 min video finishes in ~5 sec · Best Tamil lyrics (free API key)" },
                     { value: "openai", label: "OpenAI Whisper-1", hint: "Cloud transcription (API key)" },
                   ]}
                 />
@@ -1260,115 +1271,6 @@ export function CreateShortsModal({
                     </div>
                   )}
 
-                  {mode === "shorts" && (
-                    <div className="pt-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[13px] font-semibold text-[#0f172a]">Number of shorts</div>
-                          <div className="text-[11px] text-[#64748b]">
-                            Estimated {estimateShortsCount(duration, shortsLength, moments)} total
-                          </div>
-                        </div>
-                        <CustomSelect
-                          ariaLabel="Number of shorts"
-                          menuWidthClass="w-44"
-                          value={
-                            clipCount === "auto"
-                              ? "auto"
-                              : [1, 3, 5, 10, 15, 20].includes(clipCount)
-                                ? String(clipCount)
-                                : "custom"
-                          }
-                          onChange={(v) => {
-                            if (v === "auto") setClipCount("auto");
-                            else if (v === "custom") setClipCount(customCount);
-                            else setClipCount(Number(v));
-                          }}
-                          options={[
-                            { value: "auto", label: "Auto" },
-                            { value: "1", label: "1 short", hint: "Single Short only" },
-                            { value: "3", label: "3 shorts" },
-                            { value: "5", label: "5 shorts" },
-                            { value: "10", label: "10 shorts" },
-                            { value: "15", label: "15 shorts" },
-                            { value: "20", label: "20 shorts" },
-                            { value: "custom", label: "Custom…" },
-                          ]}
-                        />
-                      </div>
-                      {clipCount !== "auto" && ![1, 3, 5, 10, 15, 20].includes(clipCount) && (
-                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
-                          <span className="text-[11px] text-[#64748b]">Exact count (1–50):</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={50}
-                            value={clipCount}
-                            onChange={(e) => {
-                              const n = Math.max(1, Math.min(50, Number(e.target.value) || 1));
-                              setCustomCount(n);
-                              setClipCount(n);
-                            }}
-                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {mode === "shorts" && (
-                    <div className="pt-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[13px] font-semibold text-[#0f172a]">Shorts length</div>
-                          <div className="text-[11px] text-[#64748b]">Seconds per short</div>
-                        </div>
-                        <CustomSelect
-                          ariaLabel="Shorts length"
-                          menuWidthClass="w-44"
-                          value={
-                            shortsLength === "auto"
-                              ? "auto"
-                              : [15, 30, 45, 60, 90].includes(shortsLength)
-                                ? String(shortsLength)
-                                : "custom"
-                          }
-                          onChange={(v) => {
-                            if (v === "auto") setShortsLength("auto");
-                            else if (v === "custom") setShortsLength(customLen);
-                            else setShortsLength(Number(v));
-                          }}
-                          options={[
-                            { value: "auto", label: "Auto (30–60s)" },
-                            { value: "15", label: "15s" },
-                            { value: "30", label: "30s" },
-                            { value: "45", label: "45s" },
-                            { value: "60", label: "60s" },
-                            { value: "90", label: "90s" },
-                            { value: "custom", label: "Custom (s)…" },
-                          ]}
-                        />
-                      </div>
-                      {shortsLength !== "auto" && ![15, 30, 45, 60, 90].includes(shortsLength) && (
-                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
-                          <span className="text-[11px] text-[#64748b]">Duration (10–180s):</span>
-                          <input
-                            type="number"
-                            min={10}
-                            max={180}
-                            value={shortsLength}
-                            onChange={(e) => {
-                              const n = Math.max(10, Math.min(180, Number(e.target.value) || 30));
-                              setCustomLen(n);
-                              setShortsLength(n);
-                            }}
-                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-
                   <div className="flex items-center justify-between gap-2 pt-3">
                     <div>
                       <div className="text-[13px] font-semibold text-[#0f172a]">Aspect ratio</div>
@@ -1461,7 +1363,7 @@ export function CreateShortsModal({
             >
               <Sparkles className="w-3.5 h-3.5" />
               {mode === "shorts"
-                ? `Generate ~${estimatedTotal} short${estimatedTotal === 1 ? "" : "s"}`
+                ? "Generate Shorts"
                 : mode === "captions"
                   ? "Generate captions"
                   : "Reframe video"}

@@ -279,8 +279,10 @@ export function CaptionsPanel({
                 <label className="block space-y-1">
                   <span className="label">Local Model</span>
                   <select value={modelId} onChange={(e) => setModelId(e.target.value as WhisperModelId)} className={inputCls}>
-                    <option value="Xenova/whisper-base">Multilingual Base (~75MB · Recommended for Tamil)</option>
-                    <option value="Xenova/whisper-small">Multilingual Small (~240MB · Highest Tamil/Indic Accuracy)</option>
+                    <option value="santhosh63/whisper-tamil-medium-web">Tamil Fine-Tuned AI (~740MB · Best Tamil)</option>
+                    <option value="onnx-community/whisper-large-v3-turbo">Large-v3 Turbo (~540MB · High Accuracy)</option>
+                    <option value="Xenova/whisper-small">Multilingual Small (~240MB · Balanced)</option>
+                    <option value="Xenova/whisper-base">Multilingual Base (~75MB · Light)</option>
                     <option value="Xenova/whisper-tiny">Multilingual Tiny (~40MB · Fastest)</option>
                     <option value="Xenova/whisper-tiny.en">English Only Tiny (~40MB · Crisp)</option>
                   </select>

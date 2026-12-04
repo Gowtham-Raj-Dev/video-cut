@@ -1,4 +1,5 @@
 import { Aspect, Fit, Seg } from "@/lib/editor";
+import { WhisperModelId } from "@/lib/ai-transcribe";
 import { CaptionStyle, SubtitleCue } from "@/lib/subtitles";
 import { AudioTrackInfo } from "@/lib/audio-detector";
 
@@ -24,7 +25,7 @@ export interface KlapGenerationConfig {
   captionStyle: CaptionStyle;
   audioTrack: number;
   provider: "local" | "groq" | "openai";
-  modelId: "Xenova/whisper-base" | "Xenova/whisper-small" | "Xenova/whisper-tiny" | "Xenova/whisper-tiny.en";
+  modelId: WhisperModelId;
   apiKey: string;
 }
 
