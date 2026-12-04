@@ -793,15 +793,24 @@ export function CreateShortsModal({
                 <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
                   Voice AI
                   {provider === "local" && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold ${
-                        cachedModels[modelId]
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          : "bg-[#f1f5f9] text-[#64748b]"
-                      }`}
-                    >
-                      {cachedModels[modelId] ? "Cached ✓" : "1-time DL"}
-                    </span>
+                    <>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold ${
+                          cachedModels[modelId]
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-[#f1f5f9] text-[#64748b]"
+                        }`}
+                      >
+                        {cachedModels[modelId] ? "Cached ✓" : "1-time DL"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setProvider("gemini")}
+                        className="px-1.5 py-0.5 rounded-full bg-[#eef2ff] hover:bg-[#e0e7ff] text-[#1e40af] text-[9.5px] font-semibold transition-colors"
+                      >
+                        Use Gemini key
+                      </button>
+                    </>
                   )}
                 </span>
                 <CustomSelect
@@ -854,36 +863,57 @@ export function CreateShortsModal({
               </div>
 
               {(provider === "gemini" || provider === "groq" || provider === "openai") && (
-                <div className="flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setApiKey(val);
-                      try {
-                        localStorage.setItem(`videocut_key_${provider}`, val);
-                      } catch {}
-                    }}
-                    placeholder={
-                      provider === "gemini"
-                        ? "Gemini API key (AIza...)"
-                        : provider === "groq"
-                          ? "Groq API key (gsk_...)"
-                          : "OpenAI API key (sk-...)"
-                    }
-                    className="flex-1 min-w-0 rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
-                  />
-                  {provider === "gemini" && (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
+                    <input
+                      type="password"
+                      value={apiKey}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setApiKey(val);
+                        try {
+                          localStorage.setItem(`videocut_key_${provider}`, val);
+                        } catch {}
+                      }}
+                      placeholder={
+                        provider === "gemini"
+                          ? "Paste Gemini API key (AIza...)"
+                          : provider === "groq"
+                            ? "Paste Groq API key (gsk_...)"
+                            : "Paste OpenAI API key (sk-...)"
+                      }
+                      className="flex-1 min-w-0 rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
+                    />
                     <a
-                      href="https://aistudio.google.com/apikey"
+                      href={
+                        provider === "gemini"
+                          ? "https://aistudio.google.com/app/apikey"
+                          : provider === "groq"
+                            ? "https://console.groq.com/keys"
+                            : "https://platform.openai.com/api-keys"
+                      }
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="shrink-0 px-2 py-1 rounded-lg bg-[#f1f5f9] hover:bg-[#e2e8f0] text-[10.5px] font-semibold text-[#0f172a] whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                      className="shrink-0 px-2.5 py-1 rounded-lg border border-[#cbd5e1] bg-white hover:bg-[#f1f5f9] text-[10.5px] font-semibold text-[#0f172a] whitespace-nowrap transition-colors"
                     >
                       Get free key ↗
                     </a>
+                  </div>
+                  {provider === "gemini" && !apiKey.trim() && (
+                    <p className="text-[10px] text-[#64748b] pl-5">
+                      Click{" "}
+                      <a
+                        href="https://aistudio.google.com/app/apikey"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline font-semibold text-[#0f172a]"
+                      >
+                        aistudio.google.com/app/apikey
+                      </a>{" "}
+                      → Create API key → paste here (saved in your browser).
+                    </p>
                   )}
                 </div>
               )}

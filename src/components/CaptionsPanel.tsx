@@ -310,23 +310,27 @@ export function CaptionsPanel({
                 )}
               </div>
             ) : (
-              <label className="block space-y-1">
-                <span className="label flex items-center justify-between gap-1">
+              <div className="space-y-1">
+                <div className="label flex items-center justify-between gap-1">
                   <span className="inline-flex items-center gap-1">
                     <KeyRound className="w-3 h-3" />{" "}
                     {provider === "gemini" ? "Gemini API Key" : provider === "groq" ? "Groq API Key" : "OpenAI API Key"}
                   </span>
-                  {provider === "gemini" && (
-                    <a
-                      href="https://aistudio.google.com/apikey"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[10px] underline text-[color:var(--brand-fg)]"
-                    >
-                      Get free key ↗
-                    </a>
-                  )}
-                </span>
+                  <a
+                    href={
+                      provider === "gemini"
+                        ? "https://aistudio.google.com/app/apikey"
+                        : provider === "groq"
+                          ? "https://console.groq.com/keys"
+                          : "https://platform.openai.com/api-keys"
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[10px] underline font-semibold text-[color:var(--brand-fg)]"
+                  >
+                    Get free key ↗
+                  </a>
+                </div>
                 <input
                   type="password"
                   value={apiKey}
@@ -334,8 +338,12 @@ export function CaptionsPanel({
                   placeholder={provider === "gemini" ? "AIza..." : provider === "groq" ? "gsk_..." : "sk-..."}
                   className={inputCls}
                 />
-                <span className="block text-[10px] text-[color:var(--muted)]">Stored only in your browser.</span>
-              </label>
+                <span className="block text-[10px] text-[color:var(--muted)]">
+                  {provider === "gemini"
+                    ? "Get key at aistudio.google.com/app/apikey — stored only in your browser."
+                    : "Stored only in your browser."}
+                </span>
+              </div>
             )}
 
             {activeRange && (
