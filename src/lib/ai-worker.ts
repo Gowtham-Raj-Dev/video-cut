@@ -41,18 +41,16 @@ async function isModelCached(modelId: string): Promise<boolean> {
 async function getTranscriber(modelId: string) {
   if (cachedPipeline && cachedModelId === modelId) return cachedPipeline;
 
-  const alreadyCached = await isModelCached(modelId);
-  const hasWebGPU = typeof navigator !== "undefined" && "gpu" in navigator;
-  let device: "webgpu" | "wasm" = "wasm";
-  if (hasWebGPU) {
-    try {
-      const adapter = await (navigator as any).gpu?.requestAdapter?.();
-      if (adapter) device = "webgpu";
-    } catch {
-      device = "wasm";
-    }
+  env.remoteHost = "https://huggingface.co/";
+  const onnxWasm = (env as any)?.backends?.onnx?.wasm;
+  if (onnxWasm) {
+    // Worker already runs off the main thread; disable nested proxy hops and use max safe SIMD threads.
+    onnxWasm.proxy = false;
+    const isIsolated = typeof self !== "undefined" && (self as any).crossOriginIsolated === true;
+    onnxWasm.numThreads = isIsolated ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
   }
 
+  const alreadyCached = await isModelCached(modelId);
   const progress_callback = (p: any) => {
     if (typeof p?.progress === "number") {
       self.postMessage({
@@ -64,22 +62,14 @@ async function getTranscriber(modelId: string) {
     }
   };
 
-  // Use consistent q8 weights across WebGPU and WASM so cached files are never downloaded twice.
+  // Use quantized q8 WASM weights (4x smaller download & reliable SIMD kernels; q8 on WebGPU falls back slowly).
   const loadWithHost = async (host: string) => {
     env.remoteHost = host;
-    try {
-      return await pipeline("automatic-speech-recognition", modelId, {
-        device,
-        dtype: "q8",
-        progress_callback,
-      } as any);
-    } catch {
-      return await pipeline("automatic-speech-recognition", modelId, {
-        device: "wasm",
-        dtype: "q8",
-        progress_callback,
-      } as any);
-    }
+    return await pipeline("automatic-speech-recognition", modelId, {
+      device: "wasm",
+      dtype: "q8",
+      progress_callback,
+    } as any);
   };
 
   try {
@@ -98,19 +88,37 @@ async function getTranscriber(modelId: string) {
   return cachedPipeline;
 }
 
-function sliceStats(samples: Float32Array): { rms: number; peak: number } {
-  if (!samples.length) return { rms: 0, peak: 0 };
+function sliceStats(samples: Float32Array): { rms: number; peak: number; activeRatio: number } {
+  if (!samples.length) return { rms: 0, peak: 0, activeRatio: 0 };
   let sum = 0;
   let peak = 0;
   let count = 0;
-  for (let i = 0; i < samples.length; i += 4) {
+  for (let i = 0; i < samples.length; i += 8) {
     const s = samples[i];
     const abs = s < 0 ? -s : s;
     if (abs > peak) peak = abs;
     sum += s * s;
     count++;
   }
-  return { rms: Math.sqrt(sum / Math.max(1, count)), peak };
+  // Check how many 0.4s sub-frames contain real vocal amplitude (skips pure silence / flat hum quickly)
+  const subLen = 6400;
+  let activeSub = 0;
+  let totalSub = 0;
+  for (let k = 0; k + subLen <= samples.length; k += subLen) {
+    let subSum = 0;
+    for (let j = k; j < k + subLen; j += 16) {
+      const v = samples[j];
+      subSum += v * v;
+    }
+    const subRms = Math.sqrt(subSum / (subLen / 16));
+    if (subRms >= 0.0032) activeSub++;
+    totalSub++;
+  }
+  return {
+    rms: Math.sqrt(sum / Math.max(1, count)),
+    peak,
+    activeRatio: totalSub > 0 ? activeSub / totalSub : 1,
+  };
 }
 
 /**
@@ -235,8 +243,8 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
     const baseOffset = msg.baseOffsetSec ?? 0;
     const isEnglishOnly = msg.modelId.endsWith(".en");
 
-    // 25s slices stay inside Whisper's native 30s context window with clean timestamps
-    const sliceDurDefault = 25;
+    // 28s slices maximize Whisper's fixed 30s mel encoder window (fewer passes for 5+ min videos)
+    const sliceDurDefault = 28;
     const slices: Array<{ startSample: number; endSample: number }> = [];
     if (msg.windows && msg.windows.length > 0) {
       for (const w of msg.windows) {
@@ -254,12 +262,13 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
       }
     }
 
+    const plannedSec = slices.reduce((acc, s) => acc + (s.endSample - s.startSample) / sampleRate, 0) || totalSec;
+    let processedPlannedSec = 0;
     const allChunks: Array<{ text: string; timestamp: [number, number] }> = [];
     let lockedLang = msg.language && msg.language !== "auto" ? msg.language : "";
     let detectedLang = lockedLang || "";
-    let supportsWordTs = true;
 
-    self.postMessage({ type: "status", text: `Listening to voice (0 / ${slices.length})…`, progress: 1 });
+    self.postMessage({ type: "status", text: `Listening to voice (0 / ${slices.length} slices)…`, progress: 1 });
 
     for (let i = 0; i < slices.length; i++) {
       if (aborted) break;
@@ -267,36 +276,30 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
       const rawSlice = msg.audio.subarray(startSample, endSample);
       const sliceStartSec = startSample / sampleRate;
       const sliceEndSec = endSample / sampleRate;
-      const { rms, peak } = sliceStats(rawSlice);
+      const sliceDur = sliceEndSec - sliceStartSec;
+      const { rms, peak, activeRatio } = sliceStats(rawSlice);
 
-      if (rawSlice.length >= 1600 && rms >= 0.0012) {
+      if (rawSlice.length >= 1600 && rms >= 0.0022 && (activeRatio >= 0.04 || peak >= 0.015)) {
         const slice = normalizeSlice(rawSlice, rms, peak);
         const activeLang = lockedLang || (msg.language !== "auto" ? msg.language : "");
         const isIndic = ["tamil", "hindi", "telugu", "kannada", "malayalam"].includes(activeLang);
 
+        // Segment-level timestamps skip slow DTW cross-attention tensors (~3x faster on CPU WASM).
+        // Per-word highlighting is interpolated cleanly inside chunksToCues.
         const baseOpts: Record<string, unknown> = {
-          return_timestamps: supportsWordTs ? "word" : true,
-          max_new_tokens: 440,
+          return_timestamps: true,
+          max_new_tokens: 192,
           condition_on_prev_tokens: false,
+          no_repeat_ngram_size: isIndic ? 4 : 3,
+          repetition_penalty: 1.06,
         };
-        if (!isIndic) {
-          baseOpts.no_repeat_ngram_size = 3;
-        }
         if (!isEnglishOnly) {
           if (activeLang) baseOpts.language = activeLang;
           baseOpts.task = msg.task;
         }
 
-        let res: any;
-        try {
-          res = await transcriber(slice, baseOpts);
-        } catch {
-          // Some Whisper ONNX models lack alignment_heads for word-level timestamps; fall back cleanly.
-          supportsWordTs = false;
-          res = await transcriber(slice, { ...baseOpts, return_timestamps: true });
-        }
+        const res: any = await transcriber(slice, baseOpts);
 
-        const sliceDur = sliceEndSec - sliceStartSec;
         const rawChunks: Array<{ text: string; timestamp: [number, number | null] }> =
           Array.isArray(res?.chunks) && res.chunks.length
             ? res.chunks
@@ -346,13 +349,14 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
         }
       }
 
+      processedPlannedSec += sliceDur;
       const pct = Math.round(((i + 1) / Math.max(1, slices.length)) * 100);
       self.postMessage({
         type: "partial",
         chunks: allChunks,
         progress: pct,
-        processedSec: Math.round(sliceEndSec),
-        totalSec: Math.round(totalSec),
+        processedSec: Math.round(processedPlannedSec),
+        totalSec: Math.round(plannedSec),
         detectedLanguage: detectedLang || undefined,
       });
     }

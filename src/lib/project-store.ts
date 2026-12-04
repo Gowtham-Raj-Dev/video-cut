@@ -12,6 +12,8 @@ export interface KlapGenerationConfig {
   moments: MomentsMode;
   clipCount: number | "auto";
   shortsLength: number | "auto";
+  rangeStart?: number;
+  rangeEnd?: number;
   aspect: Aspect;
   frameFit?: Fit;
   bgColor?: string;

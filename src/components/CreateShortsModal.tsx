@@ -219,6 +219,14 @@ export function CreateShortsModal({
   const [customCount, setCustomCount] = useState(10);
   const [shortsLength, setShortsLength] = useState<number | "auto">(initialConfig?.shortsLength ?? "auto");
   const [customLen, setCustomLen] = useState(30);
+  const [rangeStart, setRangeStart] = useState<number>(() => Math.max(0, initialConfig?.rangeStart ?? 0));
+  const [rangeEnd, setRangeEnd] = useState<number>(() =>
+    Math.min(duration, Math.max(1, initialConfig?.rangeEnd ?? duration)),
+  );
+  const [startDraft, setStartDraft] = useState(() => formatTime(Math.max(0, initialConfig?.rangeStart ?? 0)));
+  const [endDraft, setEndDraft] = useState(() =>
+    formatTime(Math.min(duration, Math.max(1, initialConfig?.rangeEnd ?? duration))),
+  );
   const [aspect, setAspect] = useState<Aspect>(initialConfig?.aspect ?? "9:16");
   const [frameFit, setFrameFit] = useState<Fit>(initialConfig?.frameFit ?? "fill");
   const [bgColor, setBgColor] = useState<string>(initialConfig?.bgColor ?? "#000000");
@@ -235,6 +243,65 @@ export function CreateShortsModal({
   const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [thumbDims, setThumbDims] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [thumbVersion, setThumbVersion] = useState(0);
+
+  useEffect(() => {
+    setRangeStart((prev) => Math.min(prev, Math.max(0, duration - 1)));
+    setRangeEnd((prev) => (prev <= 0 || prev > duration ? duration : prev));
+  }, [duration]);
+
+  useEffect(() => {
+    setStartDraft(formatTime(rangeStart));
+  }, [rangeStart]);
+
+  useEffect(() => {
+    setEndDraft(formatTime(rangeEnd));
+  }, [rangeEnd]);
+
+  // Seek live preview frame when user changes the From time
+  useEffect(() => {
+    if (!open || !file || rangeStart <= 0.2) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      const url = URL.createObjectURL(file);
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = "auto";
+      vid.src = url;
+      const cleanup = () => URL.revokeObjectURL(url);
+      vid.onloadeddata = () => {
+        if (!alive) {
+          cleanup();
+          return;
+        }
+        vid.currentTime = Math.min(Math.max(0, duration - 0.1), rangeStart + 0.2);
+      };
+      vid.onseeked = () => {
+        if (!alive) {
+          cleanup();
+          return;
+        }
+        try {
+          const c = document.createElement("canvas");
+          c.width = vid.videoWidth || 640;
+          c.height = vid.videoHeight || 360;
+          const ctx = c.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(vid, 0, 0, c.width, c.height);
+            thumbCanvasRef.current = c;
+            setThumbDims({ w: c.width, h: c.height });
+            setThumbVersion((v) => v + 1);
+          }
+        } catch {}
+        cleanup();
+      };
+      vid.onerror = cleanup;
+    }, 260);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [open, file, rangeStart, duration]);
 
   useEffect(() => {
     setCustomTemplates(loadCustomTemplates());
@@ -455,11 +522,39 @@ export function CreateShortsModal({
     }
   };
 
+  const rangeDuration = Math.max(1, rangeEnd - rangeStart);
+  const isCustomRange = rangeStart > 0.5 || rangeEnd < duration - 0.5;
+
+  const parseClockToSec = (raw: string, fallback: number): number => {
+    const clean = raw.trim();
+    if (!clean) return fallback;
+    if (/^\d+(\.\d+)?$/.test(clean)) return Number(clean);
+    const parts = clean.split(":").map((p) => Number(p.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return fallback;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return fallback;
+  };
+
+  const commitStartDraft = () => {
+    const parsed = parseClockToSec(startDraft, rangeStart);
+    const clamped = Math.max(0, Math.min(rangeEnd - 2, parsed));
+    setRangeStart(clamped);
+    setStartDraft(formatTime(clamped));
+  };
+
+  const commitEndDraft = () => {
+    const parsed = parseClockToSec(endDraft, rangeEnd);
+    const clamped = Math.min(duration, Math.max(rangeStart + 2, parsed));
+    setRangeEnd(clamped);
+    setEndDraft(formatTime(clamped));
+  };
+
   const estimatedTotal = useMemo(() => {
     if (mode !== "shorts") return 1;
     if (clipCount !== "auto") return clipCount;
-    return estimateShortsCount(duration, shortsLength, moments);
-  }, [mode, clipCount, moments, shortsLength, duration]);
+    return estimateShortsCount(rangeDuration, shortsLength, moments);
+  }, [mode, clipCount, moments, shortsLength, rangeDuration]);
 
   const pagePresets = useMemo(() => {
     const start = pageIdx * 9;
@@ -487,6 +582,8 @@ export function CreateShortsModal({
       moments,
       clipCount: clipCount === "auto" ? "auto" : Math.max(1, Math.min(50, clipCount)),
       shortsLength: shortsLength === "auto" ? "auto" : Math.max(10, Math.min(180, shortsLength)),
+      rangeStart: isCustomRange ? rangeStart : 0,
+      rangeEnd: isCustomRange ? rangeEnd : duration,
       aspect,
       frameFit,
       bgColor,
@@ -611,12 +708,12 @@ export function CreateShortsModal({
           {/* LEFT COLUMN: Live Shorts Preview + Click-to-Adjust Frame + Cut Mode */}
           <div className="space-y-2.5">
             <div className="relative rounded-2xl bg-[#0f172a] border border-[#e5e7eb] p-2 flex flex-col items-center justify-center overflow-hidden">
-              <div className="relative flex items-center justify-center h-[210px] w-full">
+              <div className="relative flex items-center justify-center h-[186px] w-full">
                 <canvas
                   ref={previewCanvasRef}
                   onClick={cycleFrameInModal}
                   title={aspect === "original" ? "Preview" : "Click to adjust frame (Fill → Blur → Black → Color)"}
-                  className="max-h-[206px] max-w-full w-auto h-auto rounded-lg shadow-md cursor-pointer"
+                  className="max-h-[182px] max-w-full w-auto h-auto rounded-lg shadow-md cursor-pointer"
                 />
               </div>
 
@@ -628,7 +725,7 @@ export function CreateShortsModal({
                 >
                   {aspect} · {fitBadge}
                 </button>
-                <span>{formatTime(duration)}</span>
+                <span>{formatTime(rangeDuration)} selected</span>
               </div>
             </div>
 
@@ -687,6 +784,70 @@ export function CreateShortsModal({
               </div>
             )}
 
+            {/* Custom Range Selector (From -> To) */}
+            <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-2 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-[#475569]">Analyze range</span>
+                {isCustomRange ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRangeStart(0);
+                      setRangeEnd(duration);
+                    }}
+                    className="font-semibold text-[#0f172a] hover:underline"
+                  >
+                    Reset full ({formatTime(duration)})
+                  </button>
+                ) : (
+                  <span className="text-[#64748b] font-mono">Full video</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={startDraft}
+                  onChange={(e) => setStartDraft(e.target.value)}
+                  onBlur={commitStartDraft}
+                  onKeyDown={(e) => e.key === "Enter" && commitStartDraft()}
+                  aria-label="Start time (MM:SS)"
+                  className="w-full rounded-lg border border-[#e5e7eb] bg-white px-2 py-1 text-center font-mono text-[11.5px] font-semibold text-[#0f172a] outline-none focus:border-[#0f172a]"
+                />
+                <span className="text-[#64748b] text-xs font-semibold">→</span>
+                <input
+                  type="text"
+                  value={endDraft}
+                  onChange={(e) => setEndDraft(e.target.value)}
+                  onBlur={commitEndDraft}
+                  onKeyDown={(e) => e.key === "Enter" && commitEndDraft()}
+                  aria-label="End time (MM:SS)"
+                  className="w-full rounded-lg border border-[#e5e7eb] bg-white px-2 py-1 text-center font-mono text-[11.5px] font-semibold text-[#0f172a] outline-none focus:border-[#0f172a]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, Math.floor(rangeEnd - 2))}
+                  step={1}
+                  value={Math.floor(rangeStart)}
+                  onChange={(e) => setRangeStart(Number(e.target.value))}
+                  aria-label="From slider"
+                  className="w-full"
+                />
+                <input
+                  type="range"
+                  min={Math.min(duration, Math.ceil(rangeStart + 2))}
+                  max={Math.max(2, Math.ceil(duration))}
+                  step={1}
+                  value={Math.ceil(rangeEnd)}
+                  onChange={(e) => setRangeEnd(Math.min(duration, Number(e.target.value)))}
+                  aria-label="To slider"
+                  className="w-full"
+                />
+              </div>
+            </div>
+
             {/* Explicit Cut Mode Question */}
             {mode === "shorts" && (
               <div className="grid grid-cols-2 gap-1.5">
@@ -713,9 +874,9 @@ export function CreateShortsModal({
                       : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
                   }`}
                 >
-                  <span className="block text-[11px] font-semibold leading-tight">Full Video (0s miss)</span>
+                  <span className="block text-[11px] font-semibold leading-tight">Full Range (0s miss)</span>
                   <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
-                    All {formatTime(duration)} cut
+                    All {formatTime(rangeDuration)} cut
                   </span>
                 </button>
               </div>
@@ -794,25 +955,25 @@ export function CreateShortsModal({
                   options={[
                     {
                       value: "local-base",
-                      label: `Browser Base${cachedModels["Xenova/whisper-base"] ? " ✓" : " (~75MB)"}`,
-                      hint: "Free · Tamil, Hindi, Kannada, Telugu (downloads once)",
+                      label: `Browser Base · Fast${cachedModels["Xenova/whisper-base"] ? " ✓" : " (~75MB)"}`,
+                      hint: "Recommended · Good Tamil & multi-language, ~3x faster than Small",
                     },
                     {
                       value: "local-small",
-                      label: `Browser Small${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
-                      hint: "Free · Highest Tamil accuracy (downloads once)",
+                      label: `Browser Small · Max Quality${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
+                      hint: "Slowest on CPU (~2-3x longer) · Highest Tamil nuance",
                     },
                     {
                       value: "local-tiny",
-                      label: `Browser Tiny${cachedModels["Xenova/whisper-tiny"] ? " ✓" : " (~40MB)"}`,
-                      hint: "Free · Fastest scan (downloads once)",
+                      label: `Browser Tiny · Ultra-Fast${cachedModels["Xenova/whisper-tiny"] ? " ✓" : " (~40MB)"}`,
+                      hint: "Quickest local scan · Best for clear speech / fast preview",
                     },
                     {
                       value: "local-tiny-en",
-                      label: `Browser English${cachedModels["Xenova/whisper-tiny.en"] ? " ✓" : " (~40MB)"}`,
-                      hint: "Free · Crisp English only (downloads once)",
+                      label: `Browser English · Fast${cachedModels["Xenova/whisper-tiny.en"] ? " ✓" : " (~40MB)"}`,
+                      hint: "Free · Crisp & fast English only (downloads once)",
                     },
-                    { value: "groq", label: "Groq Whisper Large v3", hint: "Fastest & most accurate Tamil (API key)" },
+                    { value: "groq", label: "Groq Whisper Large v3 (Instant)", hint: "5 min video finishes in ~5 sec · Best Tamil accuracy (free API key)" },
                     { value: "openai", label: "OpenAI Whisper-1", hint: "Cloud transcription (API key)" },
                   ]}
                 />

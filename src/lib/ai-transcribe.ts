@@ -263,7 +263,8 @@ export async function extractMonoAudio16k(
   endSec?: number,
 ): Promise<Float32Array> {
   const ext = (file.name.split(".").pop() || "mp4").toLowerCase();
-  const canTryWebAudio = audioTrack < 0 && file.size <= 160 * 1024 * 1024 && ext !== "mkv" && ext !== "avi";
+  // AudioContext decodes track 0 natively in ~1s (vs 15-40s copying & decoding in FFmpeg WASM)
+  const canTryWebAudio = audioTrack <= 0 && file.size <= 350 * 1024 * 1024 && ext !== "mkv" && ext !== "avi";
 
   if (canTryWebAudio && typeof AudioContext !== "undefined") {
     try {
@@ -272,25 +273,30 @@ export async function extractMonoAudio16k(
       const ctx = new AudioContext({ sampleRate: 16000 });
       try {
         const decoded = await ctx.decodeAudioData(raw);
-        let samples: Float32Array;
+        const clipStart = startSec !== undefined ? Math.max(0, Math.min(decoded.duration, startSec)) : 0;
+        const clipEnd =
+          endSec !== undefined ? Math.min(decoded.duration, Math.max(clipStart + 0.1, endSec)) : decoded.duration;
+        const clipDur = Math.max(0.1, clipEnd - clipStart);
+
         if (decoded.sampleRate === 16000 && decoded.numberOfChannels === 1) {
-          samples = new Float32Array(decoded.getChannelData(0));
-        } else {
-          const len = Math.ceil(decoded.duration * 16000);
-          const offline = new OfflineAudioContext(1, len, 16000);
-          const src = offline.createBufferSource();
-          src.buffer = decoded;
-          src.connect(offline.destination);
-          src.start(0);
-          const rendered = await offline.startRendering();
-          samples = new Float32Array(rendered.getChannelData(0));
+          const rawChan = decoded.getChannelData(0);
+          if (clipStart > 0.05 || clipEnd < decoded.duration - 0.05) {
+            const a = Math.max(0, Math.floor(clipStart * 16000));
+            const b = Math.min(rawChan.length, Math.ceil(clipEnd * 16000));
+            return new Float32Array(rawChan.subarray(a, b));
+          }
+          return new Float32Array(rawChan);
         }
-        if (startSec !== undefined && endSec !== undefined) {
-          const a = Math.max(0, Math.floor(startSec * 16000));
-          const b = Math.min(samples.length, Math.ceil(endSec * 16000));
-          return samples.slice(a, b);
-        }
-        return samples;
+
+        // Resample ONLY the requested [clipStart, clipEnd] window cleanly
+        const len = Math.ceil(clipDur * 16000);
+        const offline = new OfflineAudioContext(1, len, 16000);
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        src.connect(offline.destination);
+        src.start(0, clipStart, clipDur);
+        const rendered = await offline.startRendering();
+        return new Float32Array(rendered.getChannelData(0));
       } finally {
         await ctx.close().catch(() => {});
       }
@@ -377,6 +383,7 @@ function runWorkerTranscribe(
     }
     const w = sharedWorker;
     let settled = false;
+    let inferStartedAt = 0;
 
     const cleanup = () => {
       activeCancel = null;
@@ -402,9 +409,16 @@ function runWorkerTranscribe(
             : `Downloading speech model (${d.progress}% · one-time)…`,
         );
       } else if (d?.type === "partial") {
+        if (!inferStartedAt) inferStartedAt = Date.now();
         onProgress?.(d.progress);
         const langHint = d.detectedLanguage ? ` · ${getLanguageLabel(d.detectedLanguage)}` : "";
-        onStatus?.(`Understanding voice ${fmtClock(d.processedSec)} / ${fmtClock(d.totalSec)}${langHint}…`);
+        let etaHint = "";
+        if (d.progress >= 8 && d.progress < 100 && inferStartedAt > 0) {
+          const elapsed = (Date.now() - inferStartedAt) / 1000;
+          const remain = Math.max(2, Math.round((elapsed / d.progress) * (100 - d.progress)));
+          etaHint = remain >= 60 ? ` · ~${Math.ceil(remain / 60)}m left` : ` · ~${remain}s left`;
+        }
+        onStatus?.(`Understanding voice ${fmtClock(d.processedSec)} / ${fmtClock(d.totalSec)}${langHint}${etaHint}…`);
         if (Array.isArray(d.chunks) && d.chunks.length && onPartial) {
           onPartial(chunksToCues(d.chunks, "", audio.length / 16000, maxWords, baseOffsetSec));
         }

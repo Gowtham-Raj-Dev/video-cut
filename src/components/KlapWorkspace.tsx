@@ -203,6 +203,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [batchPct, setBatchPct] = useState(0);
   const [batchStatus, setBatchStatus] = useState("");
   const [utubeNote, setUtubeNote] = useState("");
+  const [utubeSuggestOpen, setUtubeSuggestOpen] = useState(false);
 
   // UTubeFlow embed / tab link
   const [embedParent, setEmbedParent] = useState<string | null>(null);
@@ -387,16 +388,27 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       let audioSamples: Float32Array | undefined;
       let detectedLanguage = config.sourceLanguage !== "auto" ? config.sourceLanguage : undefined;
 
-      // 1. Extract mono 16kHz audio (non-fatal fallback so Shorts still cut if audio decode fails)
+      const rangeStart = Math.max(0, Math.min(meta.duration - 1, config.rangeStart ?? 0));
+      const rangeEnd = Math.min(meta.duration, Math.max(rangeStart + 1, config.rangeEnd ?? meta.duration));
+      const rangeSpan = Math.max(1, rangeEnd - rangeStart);
+      const isTrimmedRange = rangeStart > 0.5 || rangeEnd < meta.duration - 0.5;
+
+      // 1. Extract mono 16kHz audio ONLY for [rangeStart, rangeEnd]
       try {
-        audioSamples = await extractMonoAudio16k(file, config.audioTrack, (s) => setGenStep(s));
+        audioSamples = await extractMonoAudio16k(
+          file,
+          config.audioTrack,
+          (s) => setGenStep(s),
+          isTrimmedRange ? rangeStart : undefined,
+          isTrimmedRange ? rangeEnd : undefined,
+        );
       } catch (audioErr: any) {
         console.warn("Audio extraction fallback:", audioErr);
       }
       if (genCancelled.current) throw new Error("Cancelled");
       setGenProgress(15);
 
-      // 2. Voice transcription (skip if pure Reframe or Captions=Off in continuous mode; non-fatal if CDN fails)
+      // 2. Voice transcription ONLY on [rangeStart, rangeEnd] (skip if pure Reframe or Captions=Off in continuous mode)
       const needsVoiceAi =
         config.mode === "captions" ||
         (config.mode === "shorts" && (config.captionsEnabled || config.moments === "best"));
@@ -406,12 +418,13 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           config.mode === "shorts" &&
           config.moments === "best" &&
           config.provider === "local" &&
-          meta.duration > 900;
+          rangeSpan > 110;
 
         const targetLen = config.shortsLength === "auto" ? 38 : config.shortsLength;
         const targetCount = config.clipCount === "auto" ? 10 : config.clipCount;
+        const maxWin = Math.min(18, Math.max(4, Math.min(targetCount + 2, Math.ceil(rangeSpan / 55))));
         const windows = wantWindows
-          ? detectSpeechWindows(audioSamples, meta.duration, Math.min(22, targetCount + 6), targetLen)
+          ? detectSpeechWindows(audioSamples, rangeSpan, maxWin, targetLen)
           : undefined;
 
         setGenStep(
@@ -429,6 +442,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             provider: config.provider,
             apiKey: config.apiKey,
             maxWordsPerLine: config.captionStyle.maxWordsPerLine,
+            startSec: isTrimmedRange ? rangeStart : undefined,
+            endSec: isTrimmedRange ? rangeEnd : undefined,
             audioSamples,
             windows,
             onStatus: (s) => setGenStep(s),
@@ -448,39 +463,55 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       if (genCancelled.current) throw new Error("Cancelled");
       setGenProgress(84);
 
-      // 3. Cut shorts or keep whole video
+      // 3. Cut shorts inside [rangeStart, rangeEnd] or keep whole selected range with complete metadata
       let segs: Seg[];
+      const effectiveLang = detectedLanguage || config.sourceLanguage;
       if (config.mode === "shorts") {
         setGenStep(
           config.moments === "continuous"
-            ? "Cutting continuous voice-aligned shorts…"
-            : "Scoring viral hooks & picking best shorts…",
+            ? "Cutting selected range into 0s-missed Shorts…"
+            : "Scoring viral hooks & filling titles, descriptions & tags…",
         );
         const clips = findViralClips(meta.duration, cues, audioSamples, {
           mode: config.moments,
           clipCount: config.clipCount,
           targetLen: config.shortsLength,
-          language: detectedLanguage || config.sourceLanguage,
+          rangeStart,
+          rangeEnd,
+          language: effectiveLang,
           sourceTitle: niceName(file.name),
         });
         segs = viralClipsToSegs(clips);
       } else {
+        const singleClips = findViralClips(meta.duration, cues, audioSamples, {
+          mode: "continuous",
+          clipCount: 1,
+          rangeStart,
+          rangeEnd,
+          language: effectiveLang,
+          sourceTitle: niceName(file.name),
+        });
+        const first = singleClips[0];
         segs = [
           {
             id: `full_${Date.now().toString(36)}`,
-            start: 0,
-            end: meta.duration,
-            title: niceName(file.name),
+            start: rangeStart,
+            end: rangeEnd,
+            title: first?.title || niceName(file.name),
             description:
-              config.mode === "captions"
-                ? "Full video with animated AI captions"
-                : `Reframed to ${config.aspect}`,
-            viralScore: 90,
+              first?.description ||
+              (config.mode === "captions"
+                ? `${niceName(file.name)} — Full captioned video`
+                : `${niceName(file.name)} — Framed ${config.aspect}`),
+            viralScore: first?.score ?? 90,
             viralReason: config.mode === "captions" ? "Full captioned video" : `Reframed ${config.aspect}`,
             viralAnalysis:
-              detectedLanguage === "tamil"
-                ? "முழு வீடியோவிலும் குரலுக்கு ஏற்ப அனிமேஷன் வசனங்கள் மற்றும் சரியான ஃபிரேமிங் இணைக்கப்பட்டுள்ளது."
-                : "Full video formatted with synchronized captions and clean aspect framing.",
+              first?.analysis ||
+              (effectiveLang === "tamil"
+                ? "தேர்ந்தெடுக்கப்பட்ட பகுதியில் குரலுக்கு ஏற்ப அனிமேஷன் வசனங்கள் மற்றும் சரியான ஃபிரேமிங் இணைக்கப்பட்டுள்ளது."
+                : "Selected range formatted with synchronized captions and clean aspect framing."),
+            hashtags: first?.hashtags,
+            tags: first?.tags,
           },
         ];
       }
@@ -562,11 +593,13 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       setView("results");
       setGenProgress(100);
 
-      // If user chose Auto post to UTubeFlow, kick off batch send automatically
+      // If user chose Auto post to UTubeFlow, kick off batch send automatically; otherwise show free UTubeFlow upload suggestion popup
       if (config.autoPost !== "off") {
         setTimeout(() => {
           handleBatchAction("utubeflow", project, file);
         }, 300);
+      } else if (!embedded) {
+        setTimeout(() => setUtubeSuggestOpen(true), 250);
       }
     } catch (err: any) {
       if (err?.message !== "Cancelled") {
@@ -821,7 +854,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             type: "video/mp4",
             blob: r.blob,
             title: (seg.title?.trim() || `${activeProject.name} #${partNo}`).slice(0, 100),
-            description: `${seg.viralAnalysis || seg.description || ""}\n\n${(seg.hashtags?.length ? seg.hashtags : ["#Shorts"]).join(" ")}`.trim(),
+            description:
+              seg.description?.trim() ||
+              `${seg.viralAnalysis || ""}\n\n${(seg.hashtags?.length ? seg.hashtags : ["#Shorts"]).join(" ")}`.trim(),
             index: partNo,
             duration: seg.end - seg.start,
           },
@@ -903,7 +938,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           rendered
             .map(
               (r) =>
-                `${r.name}\nTitle: ${r.seg.title || `Short ${r.partNo}`}\nVirality: ${r.seg.viralScore ?? "-"}/100\nDuration: ${formatTime(r.seg.end - r.seg.start)}\nAnalysis: ${r.seg.viralAnalysis || r.seg.viralReason || "-"}\nHashtags: ${(r.seg.hashtags ?? []).join(" ") || "-"}\nTags: ${(r.seg.tags ?? []).join(", ") || "-"}`,
+                `${r.name}\nTitle: ${r.seg.title || `Short ${r.partNo}`}\nVirality: ${r.seg.viralScore ?? "-"}/100\nDuration: ${formatTime(r.seg.end - r.seg.start)}\nDescription:\n${r.seg.description || "-"}\nAnalysis: ${r.seg.viralAnalysis || r.seg.viralReason || "-"}\nHashtags: ${(r.seg.hashtags ?? []).join(" ") || "-"}\nTags: ${(r.seg.tags ?? []).join(", ") || "-"}`,
             )
             .join(`\n${"-".repeat(40)}\n`),
         );
@@ -917,7 +952,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             type: "video/mp4",
             blob: r.blob,
             title: (r.seg.title?.trim() || `${project.name} #${r.partNo}`).slice(0, 100),
-            description: `${r.seg.viralAnalysis || r.seg.description || ""}\n\n${(r.seg.hashtags?.length ? r.seg.hashtags : ["#Shorts"]).join(" ")}`.trim(),
+            description:
+              r.seg.description?.trim() ||
+              `${r.seg.viralAnalysis || ""}\n\n${(r.seg.hashtags?.length ? r.seg.hashtags : ["#Shorts"]).join(" ")}`.trim(),
             index: r.partNo,
             duration: r.seg.end - r.seg.start,
           })),
@@ -935,6 +972,14 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const updateSegTitle = async (segId: string, title: string) => {
     if (!activeProject) return;
     const nextSegs = activeProject.segs.map((s) => (s.id === segId ? { ...s, title } : s));
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    await saveProject(nextProj);
+  };
+
+  const updateSegDescription = async (segId: string, description: string) => {
+    if (!activeProject) return;
+    const nextSegs = activeProject.segs.map((s) => (s.id === segId ? { ...s, description } : s));
     const nextProj = { ...activeProject, segs: nextSegs };
     setActiveProject(nextProj);
     await saveProject(nextProj);
@@ -1769,6 +1814,32 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                       </div>
                     </div>
 
+                    {/* YouTube Description (Auto-Filled & Editable) */}
+                    <div className="rounded-2xl border border-[#e5e7eb] bg-white p-3.5 sm:p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-bold text-[#0f172a]">Description (Ready for YouTube)</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(seg.description ?? "");
+                            setCopiedId(`desc_${seg.id}`);
+                            setTimeout(() => setCopiedId(null), 1500);
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                        >
+                          {copiedId === `desc_${seg.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          {copiedId === `desc_${seg.id}` ? "Copied" : "Copy description"}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={seg.description ?? ""}
+                        onChange={(e) => updateSegDescription(seg.id, e.target.value)}
+                        className="w-full rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-3 py-2 text-[12.5px] leading-relaxed text-[#334155] outline-none focus:border-[#0f172a] resize-y"
+                        aria-label={`Description for Short ${rank}`}
+                      />
+                    </div>
+
                     {/* Transcript Section */}
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
@@ -1862,6 +1933,100 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           onGenerate={runGeneration}
         />
       )}
+
+      {/* ==================== UTUBEFLOW FREE UPLOAD SUGGESTION POPUP ==================== */}
+      {utubeSuggestOpen &&
+        activeProject &&
+        mounted &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[96] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-4 animate-fade-in"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Free YouTube upload with UTubeFlow"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setUtubeSuggestOpen(false);
+            }}
+          >
+            <div className="w-full max-w-md rounded-3xl bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] p-6 space-y-4 text-[#0f172a] animate-scale-in">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-10 h-10 rounded-2xl bg-[#0f172a] text-white flex items-center justify-center shrink-0">
+                    <CalendarClock className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <span className="inline-block text-[10.5px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+                      Free Upload &amp; Scheduler
+                    </span>
+                    <h3 className="font-display text-lg font-bold mt-1 leading-snug">
+                      Post {activeProject.segs.length} Short{activeProject.segs.length === 1 ? "" : "s"} to YouTube for Free
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUtubeSuggestOpen(false)}
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#64748b] hover:bg-[#f3f4f6]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[13.5px] leading-relaxed text-[#475569]">
+                Your Shorts are ready with clean titles, descriptions, transcripts, tags, and hashtags. Connect{" "}
+                <strong className="text-[#0f172a]">UTubeFlow</strong> to bulk-upload and auto-schedule them to your
+                YouTube channel for free — no manual uploading needed.
+              </p>
+
+              <div className="rounded-2xl bg-[#f8fafc] border border-[#e5e7eb] p-3.5 space-y-1.5 text-xs text-[#334155]">
+                <div className="flex items-center gap-2">
+                  <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{activeProject.segs.length} Shorts ready with titles &amp; descriptions</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Auto-generated tags &amp; hashtags included</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>100% free YouTube upload &amp; daily schedule</span>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUtubeSuggestOpen(false);
+                    handleBatchAction("utubeflow");
+                  }}
+                  className="h-10 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 flex-1 transition-colors"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Send to UTubeFlow (Free)
+                </button>
+                <a
+                  href={UTUBEFLOW_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-10 px-4 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  Open UTubeFlow <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setUtubeSuggestOpen(false)}
+                className="w-full text-center text-xs font-medium text-[#64748b] hover:text-[#0f172a] py-1"
+              >
+                Maybe later — review Shorts first
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* ==================== PROCESSING OVERLAY ==================== */}
       {generating &&
