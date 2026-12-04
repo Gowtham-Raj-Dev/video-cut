@@ -83,6 +83,14 @@ const MODE_META: Record<
   },
 };
 
+type EngineOptionId =
+  | "local-base"
+  | "local-small"
+  | "local-tiny"
+  | "local-tiny-en"
+  | "groq"
+  | "openai";
+
 function CaptionStyleCard({
   preset,
   active,
@@ -104,35 +112,35 @@ function CaptionStyleCard({
     <button
       type="button"
       onClick={onClick}
-      className={`group relative h-[64px] rounded-xl px-2 py-1.5 flex flex-col items-center justify-center text-center transition-all overflow-hidden ${
+      className={`group relative h-[54px] rounded-xl px-2 py-1 flex flex-col items-center justify-center text-center transition-all overflow-hidden ${
         active
           ? "bg-[#eff6ff] border-2 border-[#2563eb] shadow-[0_0_0_2px_rgba(37,99,235,0.12)]"
           : "bg-[#edf0f5] border border-transparent hover:border-[#cbd5e1] hover:bg-[#e5e9f0]"
       }`}
       title={`${preset.label} — ${preset.hint}`}
     >
-      {preset.badge && <span className="text-[10px] leading-none mb-0.5 select-none">{preset.badge}</span>}
+      {preset.badge && <span className="text-[9px] leading-none mb-0.5 select-none">{preset.badge}</span>}
       {isLightCard ? (
-        <div className="rounded-md bg-white px-2 py-1 shadow-sm leading-[1.12]">
-          <div className="text-[9px] font-extrabold text-[#0f172a]" style={{ fontFamily }}>
+        <div className="rounded-md bg-white px-2 py-0.5 shadow-sm leading-[1.1]">
+          <div className="text-[8.5px] font-extrabold text-[#0f172a]" style={{ fontFamily }}>
             The quick <span className="border-b-2 border-[#0284c7] text-[#0f172a]">brown</span>
           </div>
-          <div className="text-[8.5px] font-semibold text-[#64748b]" style={{ fontFamily }}>
+          <div className="text-[8px] font-semibold text-[#64748b]" style={{ fontFamily }}>
             fox jumps over
           </div>
         </div>
       ) : isDarkPill ? (
-        <div className="rounded-md bg-[#09090b] px-2 py-1 shadow-sm leading-[1.12]">
-          <div className="text-[9px] font-bold text-white" style={{ fontFamily }}>
+        <div className="rounded-md bg-[#09090b] px-2 py-0.5 shadow-sm leading-[1.1]">
+          <div className="text-[8.5px] font-bold text-white" style={{ fontFamily }}>
             The quick <span className="border-b-2 border-[#38bdf8] text-white">brown</span>
           </div>
-          <div className="text-[8.5px] font-medium text-[#94a3b8]" style={{ fontFamily }}>
+          <div className="text-[8px] font-medium text-[#94a3b8]" style={{ fontFamily }}>
             fox jumps over
           </div>
         </div>
       ) : (
         <div
-          className="leading-[1.08] tracking-tight font-extrabold text-[9.5px] select-none"
+          className="leading-[1.08] tracking-tight font-extrabold text-[9px] select-none"
           style={{
             fontFamily,
             textTransform: patch.uppercase ? "uppercase" : "none",
@@ -156,7 +164,7 @@ function CaptionStyleCard({
               <span style={{ color: patch.highlightColor }}>brown</span>
             )}
           </div>
-          <div className="text-[8.5px] opacity-95">fox jumps over</div>
+          <div className="text-[8px] opacity-95">fox jumps over</div>
         </div>
       )}
     </button>
@@ -197,7 +205,6 @@ export function CreateShortsModal({
     initialConfig?.modelId ?? pickDefaultWhisperModel(initialConfig?.sourceLanguage ?? "auto"),
   );
   const [apiKey, setApiKey] = useState(initialConfig?.apiKey ?? "");
-  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
 
   const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(
     initialConfig?.captionStyle ?? defaultCaptionStyle(),
@@ -247,14 +254,35 @@ export function CreateShortsModal({
     }
   };
 
+  const engineOptionValue: EngineOptionId =
+    provider === "groq"
+      ? "groq"
+      : provider === "openai"
+        ? "openai"
+        : modelId === "Xenova/whisper-small"
+          ? "local-small"
+          : modelId === "Xenova/whisper-tiny"
+            ? "local-tiny"
+            : modelId === "Xenova/whisper-tiny.en"
+              ? "local-tiny-en"
+              : "local-base";
+
+  const handleEngineOptionChange = (val: string) => {
+    if (val === "groq" || val === "openai") {
+      setProvider(val);
+      return;
+    }
+    setProvider("local");
+    if (val === "local-small") setModelId("Xenova/whisper-small");
+    else if (val === "local-tiny") setModelId("Xenova/whisper-tiny");
+    else if (val === "local-tiny-en") setModelId("Xenova/whisper-tiny.en");
+    else setModelId("Xenova/whisper-base");
+  };
+
   const estimatedTotal = useMemo(() => {
     if (mode !== "shorts") return 1;
     if (clipCount !== "auto") return clipCount;
-    if (moments === "continuous") {
-      const l = shortsLength === "auto" ? 35 : shortsLength;
-      return Math.max(1, Math.min(40, Math.ceil(duration / Math.max(10, l))));
-    }
-    return estimateShortsCount(duration, shortsLength);
+    return estimateShortsCount(duration, shortsLength, moments);
   }, [mode, clipCount, moments, shortsLength, duration]);
 
   const pagePresets = useMemo(() => {
@@ -269,6 +297,10 @@ export function CreateShortsModal({
   const previewModeMeta = MODE_META[hoveredMode ?? mode];
 
   const handleSubmit = () => {
+    if ((provider === "groq" || provider === "openai") && !apiKey.trim()) {
+      alert(`Please paste your ${provider === "groq" ? "Groq" : "OpenAI"} API key, or switch Voice engine back to Browser AI.`);
+      return;
+    }
     const resolvedStyle: CaptionStyle = {
       ...captionStyle,
       enabled: mode === "reframe" ? false : mode === "captions" ? true : captionsEnabled,
@@ -291,9 +323,11 @@ export function CreateShortsModal({
     });
   };
 
+  const isWide = mode !== "reframe";
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-4 sm:p-6 overflow-y-auto animate-fade-in"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-3 sm:p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="Create shorts"
@@ -301,12 +335,74 @@ export function CreateShortsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative my-auto w-full max-w-[475px] rounded-[26px] bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] p-5 sm:p-6 text-[#111827] animate-scale-in">
-        {/* Top bar: VideoCut badge + Close */}
-        <div className="flex items-center justify-between mb-1">
+      <div
+        className={`relative w-full ${
+          isWide ? "max-w-[780px]" : "max-w-[440px]"
+        } rounded-[24px] bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] p-4 sm:p-5 text-[#111827] animate-scale-in`}
+      >
+        {/* Compact Top Header */}
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[11px] font-semibold text-[#475569]">
-            <Sparkles className="w-3 h-3 text-[#0f172a]" /> VideoCut AI
+            <Sparkles className="w-3 h-3 text-[#0f172a]" /> VideoCut
           </span>
+
+          <div className="relative flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setModeMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1 text-[18px] font-bold tracking-[-0.02em] text-[#0f172a] hover:opacity-80 transition-opacity"
+            >
+              <span>{currentModeMeta.title}</span>
+              <ChevronDown className="w-4 h-4 text-[#64748b]" />
+            </button>
+
+            {modeMenuOpen && (
+              <div className="absolute top-8 z-50 flex items-start gap-2.5">
+                <div className="w-[175px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
+                  {(["shorts", "captions", "reframe"] as KlapMode[]).map((k) => {
+                    const m = MODE_META[k];
+                    const Icon = m.icon;
+                    const active = mode === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onMouseEnter={() => setHoveredMode(k)}
+                        onMouseLeave={() => setHoveredMode(null)}
+                        onClick={() => {
+                          setMode(k);
+                          setModeMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium transition-colors ${
+                          active ? "bg-[#f1f5f9] text-[#0f172a]" : "text-[#374151] hover:bg-[#f8fafc]"
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 text-[#4b5563] shrink-0" />
+                        <span className="flex-1">{m.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-[#0f172a]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="hidden sm:block w-[195px] rounded-2xl bg-[#0f172a] text-white p-3 shadow-xl text-left">
+                  <div className="rounded-xl bg-white/10 border border-white/10 p-2 mb-1.5 flex items-center justify-center gap-2.5">
+                    <div className="w-12 h-8 rounded bg-white/15 flex items-center justify-center text-[8.5px] font-mono text-white/70">
+                      16:9
+                    </div>
+                    <span className="text-xs text-white/50">→</span>
+                    <div className="w-5 h-9 rounded bg-white/25 border border-white/30 flex items-center justify-center text-[8px] font-mono font-bold">
+                      {aspect}
+                    </div>
+                  </div>
+                  <p className="text-[11px] font-medium leading-snug text-white/90">
+                    {previewModeMeta.previewHint}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={onClose}
@@ -317,212 +413,143 @@ export function CreateShortsModal({
           </button>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="relative flex flex-col items-center text-center">
-          <button
-            type="button"
-            onClick={() => setModeMenuOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-[22px] font-bold tracking-[-0.02em] text-[#0f172a] hover:opacity-80 transition-opacity"
-          >
-            <span>{currentModeMeta.title}</span>
-            <ChevronDown className="w-4 h-4 text-[#64748b] mt-0.5" />
-          </button>
-          <p className="mt-0.5 text-[12.5px] text-[#64748b] max-w-xs">{currentModeMeta.subtitle}</p>
+        {/* Single-Screen Body: Left = Video + Languages + Engine | Right = Caption Templates & Fonts */}
+        <div
+          className={`mt-4 grid gap-4 items-start ${
+            isWide ? "grid-cols-1 md:grid-cols-[310px_1fr]" : "grid-cols-1"
+          }`}
+        >
+          {/* LEFT COLUMN */}
+          <div className="space-y-3">
+            {/* Compact Thumbnail */}
+            <div className="relative w-full aspect-video max-h-[146px] rounded-xl overflow-hidden bg-[#0a0a0a] border border-[#e5e7eb]">
+              {thumbnailUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={thumbnailUrl} alt={file.name} className="w-full h-full object-cover" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[11px] text-white/60">
+                  Video Preview
+                </div>
+              )}
+              <span className="absolute left-2 bottom-2 max-w-[70%] truncate px-2 py-0.5 rounded-md bg-black/70 text-white text-[10.5px] font-medium">
+                {file.name}
+              </span>
+              <span className="absolute right-2 bottom-2 px-1.5 py-0.5 rounded-md bg-black/75 text-white font-mono text-[10.5px] font-semibold">
+                {formatTime(duration)}
+              </span>
+            </div>
 
-          {modeMenuOpen && (
-            <div className="absolute top-9 z-40 flex items-start gap-2.5">
-              <div className="w-[180px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
-                {(["shorts", "captions", "reframe"] as KlapMode[]).map((k) => {
-                  const m = MODE_META[k];
-                  const Icon = m.icon;
-                  const active = mode === k;
+            {/* Explicit Cut Mode Question: Full Video (0s missed) vs Auto Viral Cuts */}
+            {mode === "shorts" && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11.5px] font-semibold text-[#475569]">How to cut?</span>
+                  <span className="text-[10.5px] font-medium text-[#64748b]">
+                    {moments === "continuous" ? "100% video · 0s missed" : "Best highlight clips"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMoments("best")}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                      moments === "best"
+                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    <span className="block text-[11.5px] font-semibold leading-tight">Auto Viral Cuts</span>
+                    <span className={`block text-[10px] leading-tight mt-0.5 ${moments === "best" ? "text-white/75" : "text-[#64748b]"}`}>
+                      Top hook moments
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMoments("continuous")}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                      moments === "continuous"
+                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    <span className="block text-[11.5px] font-semibold leading-tight">Full Video (0s miss)</span>
+                    <span className={`block text-[10px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
+                      All {formatTime(duration)} into Shorts
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Separate Language Pills */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[#475569]">Voice language</span>
+                <span className="text-[10.5px] font-medium text-[#64748b]">
+                  {sourceLanguage === "auto"
+                    ? "Auto-detect"
+                    : `${AI_LANGUAGES.find((l) => l.id === sourceLanguage)?.shortLabel ?? sourceLanguage} only`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {AI_LANGUAGES.slice(0, 7).map((l) => {
+                  const active = sourceLanguage === l.id;
                   return (
                     <button
-                      key={k}
+                      key={l.id}
                       type="button"
-                      onMouseEnter={() => setHoveredMode(k)}
-                      onMouseLeave={() => setHoveredMode(null)}
-                      onClick={() => {
-                        setMode(k);
-                        setModeMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors ${
-                        active ? "bg-[#f1f5f9] text-[#0f172a]" : "text-[#374151] hover:bg-[#f8fafc]"
+                      onClick={() => handleLanguageChange(l.id)}
+                      className={`px-2 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-all ${
+                        active
+                          ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                          : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1] hover:bg-[#f1f5f9]"
                       }`}
                     >
-                      <Icon className="w-4 h-4 text-[#4b5563] shrink-0" />
-                      <span className="flex-1">{m.label}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-[#0f172a]" />}
+                      {l.id === "auto" ? "Auto" : `${l.nativeLabel}`}
                     </button>
                   );
                 })}
-              </div>
 
-              <div className="hidden sm:block w-[205px] rounded-2xl bg-[#0f172a] text-white p-3 shadow-xl text-left">
-                <div className="rounded-xl bg-white/10 border border-white/10 p-2.5 mb-2 flex items-center justify-center gap-3">
-                  <div className="w-14 h-9 rounded bg-white/15 flex items-center justify-center text-[9px] font-mono text-white/70">
-                    16:9
-                  </div>
-                  <span className="text-xs text-white/50">→</span>
-                  <div className="w-6 h-10 rounded bg-white/25 border border-white/30 flex items-center justify-center text-[8px] font-mono font-bold">
-                    {aspect}
-                  </div>
-                </div>
-                <p className="text-[11px] font-medium leading-snug text-white/90">
-                  {previewModeMeta.previewHint}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Video Preview Card */}
-        <div className="mt-4 flex flex-col items-center">
-          <div className="relative w-[184px] aspect-video rounded-xl overflow-hidden bg-[#0a0a0a] shadow-sm border border-[#e5e7eb]">
-            {thumbnailUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={thumbnailUrl} alt={file.name} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-[11px] text-white/60">
-                Video Preview
-              </div>
-            )}
-            <span className="absolute right-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-black/75 text-white font-mono text-[10px] font-semibold">
-              {formatTime(duration)}
-            </span>
-          </div>
-
-          {/* Separate Language Line + Multi-Audio Track */}
-          <div className="mt-3 w-full space-y-2">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <span className="text-[11.5px] font-semibold text-[#475569]">Voice language</span>
-              <span className="text-[11px] font-medium text-[#64748b]">
-                {sourceLanguage === "auto"
-                  ? "Auto-detects any language"
-                  : `${AI_LANGUAGES.find((l) => l.id === sourceLanguage)?.shortLabel ?? sourceLanguage} only (strict)`}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {AI_LANGUAGES.slice(0, 7).map((l) => {
-                const active = sourceLanguage === l.id;
-                return (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() => handleLanguageChange(l.id)}
-                    className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold whitespace-nowrap border transition-all ${
-                      active
-                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
-                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1] hover:bg-[#f1f5f9]"
-                    }`}
-                  >
-                    {l.id === "auto" ? "Auto" : l.nativeLabel === l.shortLabel ? l.shortLabel : `${l.nativeLabel} · ${l.shortLabel}`}
-                  </button>
-                );
-              })}
-
-              <CustomSelect
-                variant="inline"
-                align="right"
-                menuWidthClass="w-52"
-                ariaLabel="More languages"
-                placeholder="More"
-                value={AI_LANGUAGES.slice(7).some((l) => l.id === sourceLanguage) ? sourceLanguage : ""}
-                onChange={handleLanguageChange}
-                options={AI_LANGUAGES.slice(7).map((l) => ({
-                  value: l.id,
-                  label: l.label,
-                }))}
-              />
-            </div>
-
-            {tracks.length > 1 && (
-              <div className="flex items-center justify-center gap-1.5 pt-0.5 text-[12px]">
-                <AudioLines className="w-3.5 h-3.5 text-[#475569]" />
-                <span className="text-[#64748b]">Audio track:</span>
                 <CustomSelect
                   variant="inline"
-                  align="right"
-                  menuWidthClass="w-52"
-                  ariaLabel="Audio track"
-                  value={String(audioTrack)}
-                  onChange={(v) => setAudioTrack(Number(v))}
-                  options={tracks.map((t) => ({
-                    value: String(t.index),
-                    label: `${t.languageName} (Track ${t.index + 1})`,
-                    hint: t.title,
+                  align="left"
+                  menuWidthClass="w-48"
+                  ariaLabel="More languages"
+                  placeholder="More"
+                  value={AI_LANGUAGES.slice(7).some((l) => l.id === sourceLanguage) ? sourceLanguage : ""}
+                  onChange={handleLanguageChange}
+                  options={AI_LANGUAGES.slice(7).map((l) => ({
+                    value: l.id,
+                    label: l.label,
                   }))}
                 />
               </div>
-            )}
-          </div>
+            </div>
 
-          {/* Voice Engine selector */}
-          <div className="mt-1.5 flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => setEngineMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1 text-[11px] text-[#64748b] hover:text-[#0f172a] px-2.5 py-0.5 rounded-full hover:bg-[#f3f4f6] transition-colors"
-            >
-              <span>
-                Voice engine:{" "}
-                <strong className="font-medium text-[#374151]">
-                  {provider === "local"
-                    ? modelId === "Xenova/whisper-small"
-                      ? "Small (Best Tamil)"
-                      : modelId === "Xenova/whisper-base"
-                        ? "Base (Tamil & Multi)"
-                        : "Tiny (Fast)"
-                    : provider === "groq"
-                      ? "Groq Whisper v3"
-                      : "OpenAI Whisper"}
-                </strong>
-              </span>
-              <ChevronDown className="w-3 h-3" />
-            </button>
-          </div>
-
-          {engineMenuOpen && (
-            <div className="mt-2 w-full rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-3 space-y-2 text-left text-xs">
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    ["local", "Browser AI (Free)"],
-                    ["groq", "Groq API (Fast)"],
-                    ["openai", "OpenAI API"],
-                  ] as const
-                ).map(([id, lbl]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setProvider(id)}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                      provider === id
-                        ? "bg-[#0f172a] text-white border-[#0f172a]"
-                        : "bg-white text-[#374151] border-[#e5e7eb] hover:bg-[#f1f5f9]"
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-              {provider === "local" ? (
+            {/* Compact Voice Engine Selector (never bloats modal height) */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[#475569]">Voice AI</span>
                 <CustomSelect
-                  variant="full"
-                  align="left"
-                  menuWidthClass="w-full"
-                  ariaLabel="Local speech model"
-                  value={modelId}
-                  onChange={(v) => setModelId(v as WhisperModelId)}
+                  variant="inline"
+                  align="right"
+                  menuWidthClass="w-64"
+                  ariaLabel="Voice AI engine"
+                  value={engineOptionValue}
+                  onChange={handleEngineOptionChange}
                   options={[
-                    { value: "Xenova/whisper-base", label: "Multilingual Base (~75MB)", hint: "Good for Tamil, Hindi, Telugu & Kannada" },
-                    { value: "Xenova/whisper-small", label: "Multilingual Small (~240MB)", hint: "Highest Tamil & Indic voice accuracy" },
-                    { value: "Xenova/whisper-tiny", label: "Multilingual Tiny (~40MB)", hint: "Fastest on-device scan" },
-                    { value: "Xenova/whisper-tiny.en", label: "English Only Tiny (~40MB)", hint: "Crisp English speech" },
+                    { value: "local-base", label: "Browser Base (~75MB)", hint: "Free · Good Tamil & multi-language" },
+                    { value: "local-small", label: "Browser Small (~240MB)", hint: "Free · Higher Tamil & Indic accuracy" },
+                    { value: "local-tiny", label: "Browser Tiny (~40MB)", hint: "Free · Fastest scan" },
+                    { value: "local-tiny-en", label: "Browser English (~40MB)", hint: "Free · Crisp English only" },
+                    { value: "groq", label: "Groq Whisper Large v3", hint: "Fastest & most accurate Tamil (API key)" },
+                    { value: "openai", label: "OpenAI Whisper-1", hint: "Cloud transcription (API key)" },
                   ]}
                 />
-              ) : (
+              </div>
+
+              {(provider === "groq" || provider === "openai") && (
                 <div className="flex items-center gap-1.5">
                   <KeyRound className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
                   <input
@@ -535,168 +562,188 @@ export function CreateShortsModal({
                         localStorage.setItem(`videocut_key_${provider}`, val);
                       } catch {}
                     }}
-                    placeholder={provider === "groq" ? "Paste Groq API key (gsk_...)" : "Paste OpenAI key (sk-...)"}
-                    className="w-full rounded-xl border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[11.5px] text-[#0f172a] outline-none"
+                    placeholder={provider === "groq" ? "Groq API key (gsk_...)" : "OpenAI API key (sk-...)"}
+                    className="w-full rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
                   />
+                </div>
+              )}
+
+              {tracks.length > 1 && (
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#475569]">
+                    <AudioLines className="w-3.5 h-3.5" /> Audio track
+                  </span>
+                  <CustomSelect
+                    variant="inline"
+                    align="right"
+                    menuWidthClass="w-52"
+                    ariaLabel="Audio track"
+                    value={String(audioTrack)}
+                    onChange={(v) => setAudioTrack(Number(v))}
+                    options={tracks.map((t) => ({
+                      value: String(t.index),
+                      label: `${t.languageName} (Track ${t.index + 1})`,
+                      hint: t.title,
+                    }))}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT COLUMN: Caption Styles + Fonts */}
+          {isWide && (
+            <div className="rounded-2xl bg-[#f4f6f9] border border-[#e5e7eb] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateTab("quick")}
+                    className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                      templateTab === "quick"
+                        ? "bg-white text-[#0f172a] shadow-sm"
+                        : "text-[#64748b] hover:text-[#0f172a]"
+                    }`}
+                  >
+                    Quick start
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateTab("mine")}
+                    className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                      templateTab === "mine"
+                        ? "bg-white text-[#0f172a] shadow-sm"
+                        : "text-[#64748b] hover:text-[#0f172a]"
+                    }`}
+                  >
+                    My templates
+                  </button>
+                </div>
+
+                {templateTab === "quick" && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={pageIdx === 0}
+                      onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
+                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
+                      aria-label="Previous templates"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pageIdx >= totalPages - 1}
+                      onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
+                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
+                      aria-label="Next templates"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {templateTab === "quick" ? (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    {pagePresets.map((p) => (
+                      <CaptionStyleCard
+                        key={p.id}
+                        preset={p}
+                        active={captionStyle.preset === p.id}
+                        fontOverride={captionStyle.font}
+                        onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Caption Font Picker */}
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#e2e8f0]">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
+                      <Type className="w-3.5 h-3.5" /> Caption font
+                    </span>
+                    <CustomSelect
+                      variant="inline"
+                      align="right"
+                      menuWidthClass="w-56"
+                      ariaLabel="Caption font"
+                      value={captionStyle.font}
+                      onChange={(v) => setCaptionStyle((prev) => ({ ...prev, font: v as CaptionFontId }))}
+                      options={CAPTION_FONTS.map((f) => ({
+                        value: f.id,
+                        label: f.label,
+                        hint: f.tag,
+                        fontFamily: resolveCaptionFontFamily(f.id),
+                      }))}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-[#64748b]">Saved caption styles</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const label =
+                          CAPTION_PRESETS.find((x) => x.id === captionStyle.preset)?.label || "Custom";
+                        setCustomTemplates(
+                          saveCustomTemplate({
+                            id: `tpl_${Date.now()}`,
+                            label: `${label} (${captionStyle.font})`,
+                            style: captionStyle,
+                          }),
+                        );
+                      }}
+                      className="text-[11px] font-semibold text-[#0f172a] bg-white border border-[#e5e7eb] rounded-lg px-2 py-1 hover:bg-[#f9fafb]"
+                    >
+                      + Save current style
+                    </button>
+                  </div>
+                  {customTemplates.length === 0 ? (
+                    <div className="h-[190px] flex items-center justify-center text-center text-[12px] text-[#64748b] px-4">
+                      Pick any Quick start template and save it here for 1-click reuse.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 max-h-[190px] overflow-y-auto">
+                      {customTemplates.map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className={`flex items-center justify-between gap-1 rounded-xl border px-2.5 py-2 bg-white ${
+                            captionStyle.preset === tpl.style.preset &&
+                            captionStyle.highlightColor === tpl.style.highlightColor
+                              ? "border-[#2563eb]"
+                              : "border-[#e5e7eb]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setCaptionStyle(tpl.style)}
+                            className="text-left text-[11px] font-semibold text-[#0f172a] truncate flex-1"
+                          >
+                            {tpl.label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCustomTemplates(deleteCustomTemplate(tpl.id))}
+                            className="text-[#94a3b8] hover:text-rose-500 p-0.5"
+                            aria-label="Remove template"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Caption Styles + Font Picker */}
-        {mode !== "reframe" && (
-          <div className="mt-4 rounded-2xl bg-[#f4f6f9] border border-[#e5e7eb] p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setTemplateTab("quick")}
-                  className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
-                    templateTab === "quick"
-                      ? "bg-white text-[#0f172a] shadow-sm"
-                      : "text-[#64748b] hover:text-[#0f172a]"
-                  }`}
-                >
-                  Quick start
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTemplateTab("mine")}
-                  className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
-                    templateTab === "mine"
-                      ? "bg-white text-[#0f172a] shadow-sm"
-                      : "text-[#64748b] hover:text-[#0f172a]"
-                  }`}
-                >
-                  My templates
-                </button>
-              </div>
-
-              {templateTab === "quick" && (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={pageIdx === 0}
-                    onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
-                    className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
-                    aria-label="Previous templates"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pageIdx >= totalPages - 1}
-                    onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
-                    className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
-                    aria-label="Next templates"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {templateTab === "quick" ? (
-              <>
-                <div className="grid grid-cols-3 gap-2">
-                  {pagePresets.map((p) => (
-                    <CaptionStyleCard
-                      key={p.id}
-                      preset={p}
-                      active={captionStyle.preset === p.id}
-                      fontOverride={captionStyle.font}
-                      onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
-                    />
-                  ))}
-                </div>
-
-                {/* Caption Font Picker (14 viral fonts) */}
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#e2e8f0]">
-                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
-                    <Type className="w-3.5 h-3.5" /> Caption font
-                  </span>
-                  <CustomSelect
-                    variant="inline"
-                    align="right"
-                    menuWidthClass="w-56"
-                    ariaLabel="Caption font"
-                    value={captionStyle.font}
-                    onChange={(v) => setCaptionStyle((prev) => ({ ...prev, font: v as CaptionFontId }))}
-                    options={CAPTION_FONTS.map((f) => ({
-                      value: f.id,
-                      label: f.label,
-                      hint: f.tag,
-                      fontFamily: resolveCaptionFontFamily(f.id),
-                    }))}
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-[#64748b]">Saved caption styles</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const label =
-                        CAPTION_PRESETS.find((x) => x.id === captionStyle.preset)?.label || "Custom";
-                      setCustomTemplates(
-                        saveCustomTemplate({
-                          id: `tpl_${Date.now()}`,
-                          label: `${label} (${captionStyle.font})`,
-                          style: captionStyle,
-                        }),
-                      );
-                    }}
-                    className="text-[11px] font-semibold text-[#0f172a] bg-white border border-[#e5e7eb] rounded-lg px-2 py-1 hover:bg-[#f9fafb]"
-                  >
-                    + Save current style
-                  </button>
-                </div>
-                {customTemplates.length === 0 ? (
-                  <div className="h-[130px] flex items-center justify-center text-center text-[12px] text-[#64748b] px-4">
-                    Pick any Quick start template and save it here for 1-click reuse.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2 max-h-[175px] overflow-y-auto">
-                    {customTemplates.map((tpl) => (
-                      <div
-                        key={tpl.id}
-                        className={`flex items-center justify-between gap-1 rounded-xl border px-2.5 py-2 bg-white ${
-                          captionStyle.preset === tpl.style.preset &&
-                          captionStyle.highlightColor === tpl.style.highlightColor
-                            ? "border-[#2563eb]"
-                            : "border-[#e5e7eb]"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setCaptionStyle(tpl.style)}
-                          className="text-left text-[11px] font-semibold text-[#0f172a] truncate flex-1"
-                        >
-                          {tpl.label}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCustomTemplates(deleteCustomTemplate(tpl.id))}
-                          className="text-[#94a3b8] hover:text-rose-500 p-0.5"
-                          aria-label="Remove template"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Bottom Bar + Custom Options Popover */}
-        <div className="mt-5 relative flex items-center justify-between gap-2">
-          {/* Auto post custom dropdown */}
+        {/* Bottom Footer Row */}
+        <div className="mt-4 pt-3 border-t border-[#f1f5f9] relative flex items-center justify-between gap-2">
           <div className="relative">
             <button
               type="button"
@@ -718,7 +765,7 @@ export function CreateShortsModal({
             </button>
 
             {autoPostMenuOpen && (
-              <div className="absolute bottom-11 left-0 z-40 w-52 rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
+              <div className="absolute bottom-11 left-0 z-50 w-52 rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
                 {(
                   [
                     ["off", "Off (Review first)"],
@@ -746,29 +793,29 @@ export function CreateShortsModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Options Popover */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setOptionsOpen((v) => !v)}
                 aria-label="Clip cutting options"
-                className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-colors ${
+                className={`h-10 px-3 rounded-xl flex items-center gap-1.5 border text-[12.5px] font-semibold transition-colors ${
                   optionsOpen
                     ? "bg-[#e5e7eb] border-[#cbd5e1] text-[#0f172a]"
-                    : "bg-[#f3f4f6] border-[#e5e7eb] text-[#374151] hover:bg-[#e5e7eb]"
+                    : "bg-[#f8fafc] border-[#e5e7eb] text-[#374151] hover:bg-[#f1f5f9]"
                 }`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
+                <span className="hidden sm:inline">Options</span>
               </button>
 
               {optionsOpen && (
-                <div className="absolute bottom-12 right-0 sm:right-auto sm:-left-48 z-40 w-[320px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.25)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
+                <div className="absolute bottom-12 right-0 z-50 w-[320px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.25)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
                   {mode === "shorts" && (
                     <div className="flex items-center justify-between gap-2 pt-0">
                       <div>
-                        <div className="text-[13px] font-semibold text-[#0f172a]">Moments</div>
+                        <div className="text-[13px] font-semibold text-[#0f172a]">Cut mode</div>
                         <div className="text-[11px] text-[#64748b]">
-                          {moments === "best" ? "Auto highlights" : "Cut continuously"}
+                          {moments === "best" ? "Best viral moments" : "Full video (0s missed)"}
                         </div>
                       </div>
                       <CustomSelect
@@ -777,8 +824,8 @@ export function CreateShortsModal({
                         value={moments}
                         onChange={(v) => setMoments(v as MomentsMode)}
                         options={[
-                          { value: "best", label: "Best (Auto)", hint: "Top viral highlights" },
-                          { value: "continuous", label: "Continuous", hint: "Cut start to end" },
+                          { value: "best", label: "Auto Viral Cuts", hint: "Top viral highlights" },
+                          { value: "continuous", label: "Full Video (0s miss)", hint: "100% start to end" },
                         ]}
                       />
                     </div>
@@ -790,7 +837,7 @@ export function CreateShortsModal({
                         <div>
                           <div className="text-[13px] font-semibold text-[#0f172a]">Number of shorts</div>
                           <div className="text-[11px] text-[#64748b]">
-                            Estimated {estimateShortsCount(duration, shortsLength)} total
+                            Estimated {estimateShortsCount(duration, shortsLength, moments)} total
                           </div>
                         </div>
                         <CustomSelect
@@ -892,7 +939,6 @@ export function CreateShortsModal({
                     </div>
                   )}
 
-                  {/* Aspect ratio */}
                   <div className="flex items-center justify-between gap-2 pt-3">
                     <div>
                       <div className="text-[13px] font-semibold text-[#0f172a]">Aspect ratio</div>
@@ -961,7 +1007,6 @@ export function CreateShortsModal({
               )}
             </div>
 
-            {/* Generate CTA */}
             <button
               type="button"
               onClick={handleSubmit}

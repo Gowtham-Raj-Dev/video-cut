@@ -106,24 +106,13 @@ export function filterChunkByLanguage(raw: string, language: string): string {
     korean: /[\uAC00-\uD7AF]/,
   };
 
-  const targetRegex = scriptRanges[language];
-  if (targetRegex) {
-    // Strip foreign non-target non-Latin scripts (e.g. accidental Devanagari/Malayalam tokens in Tamil mode)
+  const rx = scriptRanges[language];
+  if (rx) {
     const stripped = text
       .split(/\s+/)
-      .filter((tok) => {
-        if (targetRegex.test(tok)) return true;
-        // Allow plain numbers or clear English loanwords (>=2 ASCII letters) only if the chunk itself has target script
-        return /^[a-zA-Z0-9.,!?'"-]+$/.test(tok);
-      })
+      .filter((tok) => rx.test(tok) || /^[a-zA-Z0-9.,!?'"():;-]+$/.test(tok))
       .join(" ")
       .trim();
-
-    if (!stripped) return "";
-    // If Tamil/Hindi/Kannada/Telugu was explicitly chosen, require target script characters in the chunk
-    if (!targetRegex.test(stripped)) {
-      return "";
-    }
     return stripped;
   }
 
@@ -462,7 +451,8 @@ async function transcribeCloudApi(
 
   const form = new FormData();
   form.append("file", new File([wavBlob], "audio.wav", { type: "audio/wav" }));
-  form.append("model", provider === "groq" ? "whisper-large-v3-turbo" : "whisper-1");
+  const isIndic = ["tamil", "hindi", "kannada", "telugu", "malayalam", "marathi", "bengali"].includes(language);
+  form.append("model", provider === "groq" ? (isIndic ? "whisper-large-v3" : "whisper-large-v3-turbo") : "whisper-1");
   form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
   form.append("timestamp_granularities[]", "segment");

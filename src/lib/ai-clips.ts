@@ -1,7 +1,5 @@
 /**
- * AI Viral Clip Finder + Continuous Voice-Aware Splitter + Smart Auto-Reframe.
- * Mirrors Klap.app's viral scoring, Tamil/Indic hook analysis, continuous or best-moment cutting,
- * and smart 9:16 speaker framing 100% in the browser.
+ * AI Viral Clip Finder + Full-Video 0s-Gap Sequential Cutter + Auto Hashtags & Smart Auto-Reframe.
  */
 import { Seg } from "@/lib/editor";
 import { SubtitleCue } from "@/lib/subtitles";
@@ -14,36 +12,42 @@ export interface ViralClipSuggestion {
   title: string;
   reason: string;
   analysis: string;
+  hashtags: string[];
+  tags: string[];
 }
 
 export interface FindClipsOptions {
-  /** "best" = top non-overlapping viral moments across the video; "continuous" = sequential voice-snapped cuts. */
+  /** "best" = top non-overlapping viral moments; "continuous" = full video 0s-missed sequential shorts. */
   mode?: "best" | "continuous";
   /** Target clip count, or "auto" to estimate from video duration. */
   clipCount?: number | "auto";
   /** Target clip duration in seconds, or "auto" (35s smart sentence-aligned). */
   targetLen?: number | "auto";
-  /** Hint for language-appropriate summary text. */
+  /** Hint for language-appropriate summary text & hashtags. */
   language?: string;
+  /** Optional source filename/title for topic hashtags. */
+  sourceTitle?: string;
 }
 
 const HOOK_WORDS = [
-  // English hooks
   "how", "why", "what", "secret", "truth", "never", "always", "best", "worst", "top",
   "stop", "wait", "actually", "listen", "mistake", "hack", "trick", "money", "fast",
   "free", "amazing", "crazy", "important", "finally", "remember", "first", "reason", "story", "shock",
-  // Tanglish / Tamil transliterated hooks
   "epdi", "eppadi", "yen", "enna", "super", "semma", "machi", "nanba", "ippo", "parunga", "unga", "theriyuma", "aana", "athu",
-  // Tamil script hooks
   "எப்படி", "ஏன்", "என்ன", "உண்மை", "ரகசியம்", "முடியாது", "பாருங்க", "கேளுங்க", "சொல்லு", "வலி", "சாவு", "வாழ்க்கை",
-  "கடைசி", "அதிர்ச்சி", "மறக்காதீங்க", "தெரியுமா", "ஆனால்", "இப்போ", "நம்ம", "இல்ல", "கஷ்டம்", "சந்தோஷம்", "பயம்",
-  // Hindi hooks
+  "கடைசி", "அதிர்ச்சி", "மறக்காதீங்க", "தெரியுமா", "ஆனால்", "இப்போ", "நம்ம", "இல்ல", "கஷ்டம்", "சந்தோஷம்", "பயம்", "பேய்", "ராத்திரி",
   "कैसे", "क्यों", "क्या", "सच", "राज़", "सुनो", "देखो", "गलती", "ज़िंदगी", "पैसा", "हमेशा", "कभी",
-  // Telugu hooks
   "ఎలా", "ఎందుకు", "ఏంటి", "నిజం", "రహస్యం", "చూడండి", "వినండి", "జీవితం",
-  // Kannada hooks
   "ಹೇಗೆ", "ಯಾಕೆ", "ಏನು", "ನಿಜ", "ರಹಸ್ಯ", "ನೋಡಿ", "ಕೇಳಿ", "ಜೀವನ",
 ];
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "that", "this", "with", "from", "your", "have", "what", "when", "where", "which",
+  "into", "about", "there", "their", "they", "will", "just", "like", "then", "than", "also", "very",
+  "only", "more", "some", "been", "were", "here", "part", "video", "short", "shorts", "mp4", "mkv", "mov",
+  "ஒரு", "இந்த", "அந்த", "இது", "அது", "என்று", "என்ன", "ஆனால்", "மற்றும்", "கூட", "தான்", "உள்ள", "இருக்கு",
+  "இல்லை", "இப்ப", "அப்ப", "நான்", "நீ", "அவன்", "அவள்", "அவர்கள்", "நம்ம", "எல்லாம்", "மாதிரி",
+]);
 
 function buildEnergyProfile(samples: Float32Array | undefined, duration: number, bins = 240): number[] {
   if (!samples?.length || duration <= 0) return Array(bins).fill(0.5);
@@ -62,8 +66,8 @@ function buildEnergyProfile(samples: Float32Array | undefined, duration: number,
   return out.map((v) => v / max);
 }
 
-function windowEnergy(profile: number[], start: number, end: number, duration: number): number {
-  if (!profile.length || duration <= 0) return 0.5;
+function windowEnergy(profile: number[], start: number, end: number, duration: number): { avg: number; peak: number } {
+  if (!profile.length || duration <= 0) return { avg: 0.5, peak: 0.5 };
   const i0 = Math.max(0, Math.floor((start / duration) * profile.length));
   const i1 = Math.min(profile.length - 1, Math.ceil((end / duration) * profile.length));
   let sum = 0;
@@ -74,11 +78,19 @@ function windowEnergy(profile: number[], start: number, end: number, duration: n
     if (profile[i] > peak) peak = profile[i];
     count++;
   }
-  return count ? (sum / count) * 0.65 + peak * 0.35 : 0.5;
+  const avg = count ? sum / count : 0.5;
+  return { avg: avg * 0.65 + peak * 0.35, peak };
 }
 
 function hasTamilScript(text: string): boolean {
   return /[\u0B80-\u0BFF]/.test(text);
+}
+
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
 }
 
 function generateClipTitle(cues: SubtitleCue[], fallbackIdx: number): string {
@@ -88,75 +100,195 @@ function generateClipTitle(cues: SubtitleCue[], fallbackIdx: number): string {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!combined) return `Viral Highlight #${fallbackIdx}`;
-  // Prefer stopping at first sentence boundary if reasonably long
+  if (!combined) return `Clip #${fallbackIdx}`;
   const sentence = combined.split(/[.!?।]/)[0]?.trim();
-  const base = sentence && sentence.length >= 12 ? sentence : combined;
+  const base = sentence && sentence.length >= 10 ? sentence : combined;
   const words = base.split(/\s+/).slice(0, 8).join(" ");
   return words.length > 56 ? `${words.slice(0, 53)}…` : words;
 }
 
-function buildAnalysisText(
+function extractKeyQuote(cues: SubtitleCue[]): string {
+  if (!cues.length) return "";
+  // Pick the punchiest cue (question, exclamation, or longest expressive middle line)
+  let best = cues[0].text.trim();
+  let bestRank = -1;
+  for (let i = 0; i < cues.length; i++) {
+    const t = cues[i].text.trim();
+    if (!t) continue;
+    let r = Math.min(6, t.split(/\s+/).length);
+    if (t.includes("?") || t.includes("!")) r += 5;
+    if (HOOK_WORDS.some((w) => t.toLowerCase().includes(w))) r += 4;
+    if (i === 0) r += 2;
+    if (r > bestRank) {
+      bestRank = r;
+      best = t;
+    }
+  }
+  return best.length > 68 ? `${best.slice(0, 65)}…` : best;
+}
+
+function generateTagsAndHashtags(
   cues: SubtitleCue[],
-  score: number,
-  hasHook: boolean,
-  hasQuestion: boolean,
-  highEnergy: boolean,
-  fastPacing: boolean,
   language?: string,
-): { reason: string; analysis: string } {
+  sourceTitle?: string,
+  clipIndex = 0,
+): { hashtags: string[]; tags: string[] } {
+  const text = `${sourceTitle || ""} ${cues.map((c) => c.text).join(" ")}`;
+  const isTamil = language === "tamil" || hasTamilScript(text);
+  const isHindi = language === "hindi" || /[\u0900-\u097F]/.test(text);
+  const isTelugu = language === "telugu" || /[\u0C00-\u0C7F]/.test(text);
+  const isKannada = language === "kannada" || /[\u0C80-\u0CFF]/.test(text);
+
+  // Extract frequent meaningful keywords (both Latin & Indic words >= 3 chars)
+  const freq = new Map<string, number>();
+  const tokens = text
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !STOPWORDS.has(w.toLowerCase()));
+
+  for (const tok of tokens) {
+    const key = /^[a-zA-Z0-9]+$/.test(tok) ? tok.toLowerCase() : tok;
+    freq.set(key, (freq.get(key) ?? 0) + 1);
+  }
+
+  const topKeywords = [...freq.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k]) => k);
+
+  const baseLangTags = isTamil
+    ? ["TamilShorts", "TamilReels", "Tamil", "TamilVideo", "Shorts", "TrendingTamil"]
+    : isHindi
+      ? ["HindiShorts", "HindiReels", "Shorts", "TrendingHindi", "ViralShorts"]
+      : isTelugu
+        ? ["TeluguShorts", "TeluguReels", "Shorts", "TrendingTelugu"]
+        : isKannada
+          ? ["KannadaShorts", "KannadaReels", "Shorts", "TrendingKannada"]
+          : ["Shorts", "Reels", "ViralShorts", "YouTubeShorts", "Trending"];
+
+  const keywordTags = topKeywords
+    .map((kw) => kw.replace(/\s+/g, ""))
+    .filter((kw) => kw.length >= 3 && kw.length <= 24);
+
+  const combinedTags: string[] = [];
+  for (const t of [...keywordTags.slice(0, 3), ...baseLangTags, ...(clipIndex % 2 === 0 ? ["FYP"] : ["Explore"])]) {
+    const clean = t.replace(/^#+/, "");
+    if (clean && !combinedTags.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      combinedTags.push(clean);
+    }
+  }
+
+  const hashtags = combinedTags.slice(0, 7).map((t) => `#${t}`);
+  const tags = combinedTags.slice(0, 10).map((t) => t.replace(/([a-z])([A-Z])/g, "$1 $2"));
+  return { hashtags, tags };
+}
+
+function buildUniqueAnalysisText(params: {
+  clipIndex: number;
+  cues: SubtitleCue[];
+  start: number;
+  end: number;
+  wps: number;
+  energyAvg: number;
+  energyPeak: number;
+  hasHook: boolean;
+  hasQuestion: boolean;
+  hasExclaim: boolean;
+  language?: string;
+  mode: "best" | "continuous";
+}): { reason: string; analysis: string } {
+  const { clipIndex, cues, start, end, wps, energyAvg, energyPeak, hasHook, hasQuestion, hasExclaim, language, mode } = params;
   const sampleText = cues.map((c) => c.text).join(" ");
   const isTamil = language === "tamil" || hasTamilScript(sampleText);
+  const lenSec = Math.max(1, Math.round(end - start));
+  const quote = extractKeyQuote(cues);
+  const wordCount = cues.reduce((n, c) => n + Math.max(1, c.words?.length || c.text.split(/\s+/).length), 0);
+  const variant = clipIndex % 3;
 
   if (isTamil) {
-    const parts: string[] = [];
-    if (hasHook || hasQuestion) {
-      parts.push("தொடக்க வரியிலேயே பார்வையாளர்களின் கவனத்தை ஈர்க்கும் வலுவான ஹூக் உள்ளது.");
-    } else {
-      parts.push("பேச்சின் ஓட்டம் தெளிவாகவும் உணர்வுப்பூர்வமாகவும் உள்ளதால் ரீல்ஸ் மற்றும் ஷார்ட்ஸ்க்கு ஏற்றதாக உள்ளது.");
-    }
-    if (highEnergy) {
-      parts.push("குரலின் ஏற்ற இறக்கமும் உணர்ச்சி அழுத்தமும் பார்வையாளர்களை கடைசி வரை பார்க்க வைக்கும்.");
-    }
-    if (fastPacing) {
-      parts.push("சிறிய வாக்கியங்கள் மற்றும் வேகமான பேச்சு நடை அதிக ரீவாட்ச் மற்றும் ஷேர் பெற உதவும்.");
-    } else {
-      parts.push("தெளிவான இடைவெளிகளுடன் கூடிய கருத்துப் பகிர்வு எளிதாகப் புரியும் வகையில் உள்ளது.");
-    }
-    const reason = hasHook || hasQuestion ? "வலுவான ஹூக் · உணர்வுப்பூர்வ பேச்சு" : highEnergy ? "உயர் குரல் ஆற்றல் · தெளிவான நடை" : "தெளிவான பேச்சு ஓட்டம்";
-    return { reason, analysis: parts.join(" ") };
+    const lead = quote
+      ? variant === 0
+        ? `“${quote}” என்ற வரி இந்த ${lenSec} வினாடி கிளிப்பின் கவனத்தை உடனே ஈர்க்கிறது.`
+        : variant === 1
+          ? `${fmtSec(start)}–${fmtSec(end)} பகுதியில் வரும் “${quote}” என்ற பாயிண்ட் ஷார்ட்ஸ் பார்வையாளர்களை நிறுத்திப் பார்க்க வைக்கும்.`
+          : `“${quote}” என்ற தொடக்க/மையக் கருத்து இந்த கிளிப்பைத் தனித்து நிற்கச் செய்கிறது.`
+      : `${fmtSec(start)} முதல் ${fmtSec(end)} வரை (${lenSec} வினாடி) உள்ள இந்தப் பகுதி தனி ஷார்ட்டாகத் தெளிவாகப் பொருந்துகிறது.`;
+
+    const mid = hasQuestion
+      ? `கேள்வித் தொனியில் வருவதால் கமெண்ட் மற்றும் ரீவாட்ச் வாய்ப்பு அதிகம்.`
+      : hasExclaim || energyPeak > 0.78
+        ? `குரலின் உயர்ந்த அழுத்தமும் (${Math.round(energyPeak * 100)}% பீக்) உணர்ச்சி வேகமும் கடைசி வரை ஈர்க்கும்.`
+        : hasHook
+          ? `வலுவான ஹூக் சொற்கள் இருப்பதால் முதல் 3 வினாடிகளிலேயே ஸ்க்ரோல் செய்வதைத் தடுக்கும்.`
+          : `சீரான குரல் ஆற்றலுடன் (${Math.round(energyAvg * 100)}%) கதை/கருத்து ஓட்டம் உடையாமல் செல்கிறது.`;
+
+    const tail =
+      mode === "continuous"
+        ? `${wordCount > 0 ? `${wordCount} சொற்களுடன்` : ""} தொடர்ச்சியான பகுதி #${clipIndex + 1} ஆக கட் செய்யப்பட்டுள்ளது — அனிமேஷன் வசனம் சேர்க்கும்போது முழுத் தொடர்ச்சியும் கிடைக்கும்.`
+        : wps >= 2.0
+          ? `வேகமான பேச்சு நடை (${wps.toFixed(1)} சொல்/வினாடி) ரீல்ஸ் மற்றும் யூடியூப் ஷார்ட்ஸில் நல்ல ரெடென்ஷன் தரும்.`
+          : `தெளிவான இடைவெளிகளும் வாக்கிய முடிவும் இருப்பதால் ஷேர் செய்ய எளிதாக இருக்கும்.`;
+
+    const reason = hasQuestion
+      ? "கேள்வி ஹூக் · அதிக ரீவாட்ச்"
+      : energyPeak > 0.78
+        ? `உயர் குரல் பீக் (${Math.round(energyPeak * 100)}%)`
+        : hasHook
+          ? "கவன ஈர்ப்பு ஹூக்"
+          : mode === "continuous"
+            ? `முழுத் தொடர்ச்சி · ${lenSec}s`
+            : `தெளிவான நடை · ${lenSec}s`;
+
+    return { reason, analysis: `${lead} ${mid} ${tail}` };
   }
 
-  const reasons: string[] = [];
-  if (hasHook || hasQuestion) reasons.push("Strong opening hook");
-  if (highEnergy) reasons.push("High vocal energy");
-  if (fastPacing) reasons.push("Engaging speech pacing");
-  if (!reasons.length) reasons.push("Clean narrative flow");
+  const lead = quote
+    ? variant === 0
+      ? `Opens/peaks with “${quote}”, giving this ${lenSec}s clip an immediate scroll-stopping anchor.`
+      : variant === 1
+        ? `From ${fmtSec(start)} to ${fmtSec(end)}, the line “${quote}” acts as a natural hook that holds attention.`
+        : `The standout moment “${quote}” makes this ${lenSec}s segment work cleanly as a standalone Short.`
+    : `Segment ${fmtSec(start)}–${fmtSec(end)} (${lenSec}s) captures a self-contained beat ready for vertical viewing.`;
 
-  const lines: string[] = [];
-  if (hasHook || hasQuestion) {
-    lines.push("Opens with a compelling hook or direct question that stops viewers from scrolling in the first 3 seconds.");
-  } else {
-    lines.push("Delivers a self-contained thought with clean sentence framing that works well as a standalone Short.");
-  }
-  if (highEnergy) {
-    lines.push("Strong vocal dynamics and emphasis keep retention high through the midpoint.");
-  }
-  if (fastPacing) {
-    lines.push("Brisk conversational cadence boosts completion rate and rewatch value when paired with animated captions.");
-  } else if (score >= 80) {
-    lines.push("Clear emotional delivery makes it easy to pair with background music and bold captions.");
-  }
-  return { reason: reasons.slice(0, 2).join(" · "), analysis: lines.join(" ") };
+  const mid = hasQuestion
+    ? `Direct questioning encourages comments and higher completion rates.`
+    : energyPeak > 0.78
+      ? `Strong vocal peak (${Math.round(energyPeak * 100)}% energy) drives emotional punch through the middle.`
+      : hasHook
+        ? `Hook keywords early in the clip reduce first-3-second drop-off.`
+        : `Steady vocal delivery (${Math.round(energyAvg * 100)}% energy) keeps pacing clear.`;
+
+  const tail =
+    mode === "continuous"
+      ? `Cut as sequential Part #${clipIndex + 1} with 0s missed${wordCount ? ` (${wordCount} spoken words)` : ""}.`
+      : wps >= 2.0
+        ? `Brisk ${wps.toFixed(1)} words/sec cadence pairs well with animated pop captions.`
+        : `Clean sentence framing gives viewers a satisfying payoff at the end.`;
+
+  const reason = hasQuestion
+    ? "Question hook · High retention"
+    : energyPeak > 0.78
+      ? `Vocal peak ${Math.round(energyPeak * 100)}%`
+      : hasHook
+        ? "Strong opening hook"
+        : mode === "continuous"
+          ? `Full sequence · ${lenSec}s`
+          : `Clean flow · ${lenSec}s`;
+
+  return { reason, analysis: `${lead} ${mid} ${tail}` };
 }
 
 function scoreWindow(
+  clipIndex: number,
   slice: SubtitleCue[],
   start: number,
   end: number,
   duration: number,
   energy: number[],
+  mode: "best" | "continuous",
   language?: string,
+  sourceTitle?: string,
 ) {
   const len = Math.max(1, end - start);
   const wordCount = slice.reduce((n, c) => n + Math.max(1, c.words?.length || c.text.split(/\s+/).length), 0);
@@ -168,41 +300,55 @@ function scoreWindow(
   const bodyHooks = HOOK_WORDS.filter((w) => fullText.includes(w)).length;
   const hasQuestion = openText.includes("?") || fullText.includes("?");
   const hasExclaim = fullText.includes("!");
-  const eScore = windowEnergy(energy, start, end, duration);
+  const { avg: energyAvg, peak: energyPeak } = windowEnergy(energy, start, end, duration);
 
-  let score = 64;
-  score += Math.min(15, hookHits * 6 + bodyHooks * 1.5);
+  let score = 62;
+  score += Math.min(16, hookHits * 6 + bodyHooks * 1.5);
   if (hasQuestion) score += 6;
   if (hasExclaim) score += 4;
   if (wps >= 1.6 && wps <= 4.2) score += 8;
-  else if (wps >= 0.9) score += 4;
-  score += Math.round(eScore * 10);
+  else if (wps >= 0.8) score += 4;
+  score += Math.round(energyAvg * 11);
   if (slice.length && /[.!?।]$/.test(slice[slice.length - 1].text.trim())) score += 3;
   score = Math.max(58, Math.min(99, Math.round(score)));
 
-  const { reason, analysis } = buildAnalysisText(
-    slice,
-    score,
-    hookHits > 0,
+  const { reason, analysis } = buildUniqueAnalysisText({
+    clipIndex,
+    cues: slice,
+    start,
+    end,
+    wps,
+    energyAvg,
+    energyPeak,
+    hasHook: hookHits > 0,
     hasQuestion,
-    eScore > 0.62,
-    wps >= 1.9,
+    hasExclaim,
     language,
-  );
-  return { score, reason, analysis };
+    mode,
+  });
+
+  const { hashtags, tags } = generateTagsAndHashtags(slice, language, sourceTitle, clipIndex);
+  return { score, reason, analysis, hashtags, tags };
 }
 
 /**
  * Estimates a sensible number of shorts from video duration and target clip length.
  */
-export function estimateShortsCount(durationSec: number, targetLen: number | "auto" = "auto"): number {
+export function estimateShortsCount(
+  durationSec: number,
+  targetLen: number | "auto" = "auto",
+  mode: "best" | "continuous" = "best",
+): number {
   if (durationSec <= 0) return 1;
-  const len = targetLen === "auto" ? 38 : Math.max(10, targetLen);
+  const len = targetLen === "auto" ? (mode === "continuous" ? 30 : 38) : Math.max(10, targetLen);
+  if (mode === "continuous") {
+    return Math.max(1, Math.min(120, Math.ceil(durationSec / len)));
+  }
   return Math.max(1, Math.min(25, Math.round(durationSec / len)));
 }
 
 /**
- * Finds viral clips or continuous voice-aligned shorts from transcript cues and audio energy.
+ * Finds viral clips OR cuts the full video continuously from 0s to duration without missing 1 second.
  */
 export function findViralClips(
   duration: number,
@@ -214,91 +360,105 @@ export function findViralClips(
     typeof targetLenOrOpts === "number" ? { targetLen: targetLenOrOpts, mode: "best", clipCount: "auto" } : targetLenOrOpts;
 
   const mode = opts.mode ?? "best";
-  const resolvedLen = opts.targetLen === "auto" || !opts.targetLen ? 35 : Math.max(8, Math.min(180, opts.targetLen));
-  const maxClips =
-    opts.clipCount === "auto" || !opts.clipCount
-      ? mode === "continuous"
-        ? Math.max(1, Math.min(40, Math.ceil(duration / resolvedLen)))
-        : Math.max(1, Math.min(15, Math.round(duration / Math.max(25, resolvedLen * 1.15))))
-      : Math.max(1, Math.min(50, opts.clipCount));
+  const resolvedLen = opts.targetLen === "auto" || !opts.targetLen ? (mode === "continuous" ? 30 : 35) : Math.max(8, Math.min(180, opts.targetLen));
+  const energy = buildEnergyProfile(audioSamples, duration);
+  const sortedCues = [...cues].sort((a, b) => a.start - b.start);
 
   if (duration <= 6) {
-    const { reason, analysis } = buildAnalysisText(cues, 88, false, false, true, false, opts.language);
+    const scored = scoreWindow(0, sortedCues, 0, duration, duration, energy, mode, opts.language, opts.sourceTitle);
     return [
       {
         id: "v0",
         start: 0,
         end: duration,
-        score: 88,
-        title: generateClipTitle(cues, 1),
-        reason,
-        analysis,
+        score: scored.score,
+        title: generateClipTitle(sortedCues, 1),
+        reason: scored.reason,
+        analysis: scored.analysis,
+        hashtags: scored.hashtags,
+        tags: scored.tags,
       },
     ];
   }
 
-  const energy = buildEnergyProfile(audioSamples, duration);
-  const sortedCues = [...cues].sort((a, b) => a.start - b.start);
-
-  // ---------------- CONTINUOUS MODE ----------------
+  // ---------------- FULL VIDEO CONTINUOUS MODE (0s MISSED) ----------------
   if (mode === "continuous") {
+    const explicitCount = opts.clipCount && opts.clipCount !== "auto" ? Math.max(1, Math.min(120, opts.clipCount)) : null;
+    // Always cover 100% of [0, duration] without leaving even 1 second un-cut!
+    const targetCount = explicitCount ?? Math.max(1, Math.ceil(duration / resolvedLen));
+    const stepLen = explicitCount ? duration / explicitCount : resolvedLen;
+
     const out: ViralClipSuggestion[] = [];
-    // If user requested explicit count N in continuous mode, divide duration cleanly if needed, otherwise step by resolvedLen
-    const segLen = opts.clipCount && opts.clipCount !== "auto" && opts.targetLen === "auto"
-      ? duration / maxClips
-      : resolvedLen;
-
     let cursor = 0;
-    let idx = 0;
-    while (cursor < duration - 1.5 && idx < maxClips) {
-      const idealEnd = idx === maxClips - 1 && opts.clipCount !== "auto" && opts.targetLen === "auto"
-        ? duration
-        : Math.min(duration, cursor + segLen);
 
-      let end = idealEnd;
-      // Snap cut point to nearest natural pause / cue end within ±5s when transcript is available
-      if (sortedCues.length >= 2 && idealEnd < duration - 2) {
-        const tolerance = Math.min(6, segLen * 0.22);
-        let bestCueEnd = idealEnd;
-        let bestDist = Infinity;
+    for (let idx = 0; idx < targetCount && cursor < duration - 0.1; idx++) {
+      const isLastSlot = explicitCount ? idx === targetCount - 1 : duration - (cursor + stepLen) < Math.min(8, stepLen * 0.35);
+      let end = isLastSlot ? duration : Math.min(duration, cursor + stepLen);
+
+      // Snap cut boundary to nearest sentence end / cue end within ±4.5s so speech isn't cut mid-word
+      if (!isLastSlot && sortedCues.length >= 2) {
+        const tolerance = Math.min(4.5, stepLen * 0.2);
+        const minAllowedEnd = cursor + Math.max(6, stepLen * 0.55);
+        let bestEnd = end;
+        let bestScore = Infinity;
         for (const c of sortedCues) {
-          if (c.end > cursor + Math.max(5, segLen * 0.5) && Math.abs(c.end - idealEnd) <= tolerance) {
-            const dist = Math.abs(c.end - idealEnd) - (/[.!?।]$/.test(c.text.trim()) ? 1.5 : 0);
-            if (dist < bestDist) {
-              bestDist = dist;
-              bestCueEnd = Math.min(duration, c.end + 0.12);
+          if (c.end >= minAllowedEnd && c.end <= duration - 2 && Math.abs(c.end - end) <= tolerance) {
+            const dist = Math.abs(c.end - end) - (/[.!?।]$/.test(c.text.trim()) ? 1.5 : 0);
+            if (dist < bestScore) {
+              bestScore = dist;
+              bestEnd = Math.min(duration, c.end + 0.08);
             }
           }
         }
-        end = bestCueEnd;
+        end = bestEnd;
       }
 
-      if (duration - end < 3 && idx + 1 >= maxClips) end = duration;
-      if (end - cursor < 2) break;
-
-      const slice = sortedCues.filter((c) => c.end > cursor + 0.1 && c.start < end - 0.1);
-      const { score, reason, analysis } = scoreWindow(slice, cursor, end, duration, energy, opts.language);
+      const slice = sortedCues.filter((c) => c.end > cursor + 0.05 && c.start < end - 0.05);
+      const scored = scoreWindow(idx, slice, cursor, end, duration, energy, "continuous", opts.language, opts.sourceTitle);
+      const fallbackTitle = `Part ${idx + 1}`;
       out.push({
-        id: `cont_${idx}`,
+        id: `full_${idx}`,
         start: cursor,
         end,
-        score,
-        title: slice.length ? generateClipTitle(slice, idx + 1) : `Part ${idx + 1}`,
-        reason,
-        analysis,
+        score: scored.score,
+        title: slice.length ? generateClipTitle(slice, idx + 1) : fallbackTitle,
+        reason: scored.reason,
+        analysis: scored.analysis,
+        hashtags: scored.hashtags,
+        tags: scored.tags,
       });
+
       cursor = end;
-      idx++;
+    }
+
+    // Guarantee final end hits exact duration so 0 seconds are missed
+    if (out.length > 0 && out[out.length - 1].end < duration) {
+      out[out.length - 1].end = duration;
     }
     return out;
   }
 
-  // ---------------- BEST MOMENTS (VIRAL HIGHLIGHTS) MODE ----------------
+  // ---------------- AUTO VIRAL HIGHLIGHTS (BEST MOMENTS) MODE ----------------
+  const maxClips =
+    opts.clipCount === "auto" || !opts.clipCount
+      ? Math.max(1, Math.min(15, Math.round(duration / Math.max(25, resolvedLen * 1.15))))
+      : Math.max(1, Math.min(50, opts.clipCount));
+
   const minLen = Math.min(duration, Math.max(10, resolvedLen * 0.65));
   const maxLen = Math.min(duration, Math.max(minLen + 4, resolvedLen * 1.45));
 
   if (sortedCues.length >= 2) {
-    const candidates: ViralClipSuggestion[] = [];
+    const candidates: Array<{
+      id: string;
+      start: number;
+      end: number;
+      slice: SubtitleCue[];
+      score: number;
+      reason: string;
+      analysis: string;
+      hashtags: string[];
+      tags: string[];
+    }> = [];
 
     for (let i = 0; i < sortedCues.length; i++) {
       const start = Math.max(0, sortedCues[i].start - 0.15);
@@ -317,16 +477,18 @@ export function findViralClips(
       if (len < minLen && j < sortedCues.length - 1) continue;
 
       const slice = sortedCues.slice(i, j + 1);
-      const { score, reason, analysis } = scoreWindow(slice, start, end, duration, energy, opts.language);
+      const scored = scoreWindow(candidates.length, slice, start, end, duration, energy, "best", opts.language, opts.sourceTitle);
 
       candidates.push({
         id: `v_${i}_${j}`,
         start,
         end,
-        score,
-        title: generateClipTitle(slice, candidates.length + 1),
-        reason,
-        analysis,
+        slice,
+        score: scored.score,
+        reason: scored.reason,
+        analysis: scored.analysis,
+        hashtags: scored.hashtags,
+        tags: scored.tags,
       });
     }
 
@@ -336,39 +498,55 @@ export function findViralClips(
       const overlaps = picked.some(
         (p) => Math.min(p.end, c.end) - Math.max(p.start, c.start) > Math.min(4, (c.end - c.start) * 0.2),
       );
-      if (!overlaps) picked.push(c);
+      if (!overlaps) {
+        // Re-score with final picked rank index so every picked clip has unique phrasing
+        const finalScored = scoreWindow(picked.length, c.slice, c.start, c.end, duration, energy, "best", opts.language, opts.sourceTitle);
+        picked.push({
+          id: c.id,
+          start: c.start,
+          end: c.end,
+          score: c.score,
+          title: generateClipTitle(c.slice, picked.length + 1),
+          reason: finalScored.reason,
+          analysis: finalScored.analysis,
+          hashtags: finalScored.hashtags,
+          tags: finalScored.tags,
+        });
+      }
       if (picked.length >= maxClips) break;
     }
 
-    // Keep highest virality clips ranked first or chronological? Klap shows #1 Virality score first!
     if (picked.length) return picked.sort((a, b) => b.score - a.score);
   }
 
-  // Fallback: audio-energy highlight windows when there is no transcript
+  // Fallback: audio-energy highlight windows
   const step = Math.max(5, Math.floor(resolvedLen * 0.5));
-  const candidates: ViralClipSuggestion[] = [];
+  const rawWindows: Array<{ start: number; end: number; avg: number }> = [];
   for (let s = 0; s < duration - 4; s += step) {
     const e = Math.min(duration, s + resolvedLen);
     if (e - s < Math.min(8, duration)) continue;
-    const en = windowEnergy(energy, s, e, duration);
-    const score = Math.max(65, Math.min(96, Math.round(66 + en * 30)));
-    const { reason, analysis } = buildAnalysisText([], score, false, false, en > 0.62, false, opts.language);
-    candidates.push({
-      id: `a_${candidates.length}`,
-      start: s,
-      end: e,
-      score,
-      title: `Highlight Clip ${candidates.length + 1}`,
-      reason,
-      analysis,
-    });
+    const { avg } = windowEnergy(energy, s, e, duration);
+    rawWindows.push({ start: s, end: e, avg });
   }
 
-  candidates.sort((a, b) => b.score - a.score);
+  rawWindows.sort((a, b) => b.avg - a.avg);
   const picked: ViralClipSuggestion[] = [];
-  for (const c of candidates) {
-    const overlaps = picked.some((p) => Math.min(p.end, c.end) - Math.max(p.start, c.start) > 3);
-    if (!overlaps) picked.push(c);
+  for (const w of rawWindows) {
+    const overlaps = picked.some((p) => Math.min(p.end, w.end) - Math.max(p.start, w.start) > 3);
+    if (!overlaps) {
+      const scored = scoreWindow(picked.length, [], w.start, w.end, duration, energy, "best", opts.language, opts.sourceTitle);
+      picked.push({
+        id: `a_${picked.length}`,
+        start: w.start,
+        end: w.end,
+        score: scored.score,
+        title: `Highlight Clip ${picked.length + 1}`,
+        reason: scored.reason,
+        analysis: scored.analysis,
+        hashtags: scored.hashtags,
+        tags: scored.tags,
+      });
+    }
     if (picked.length >= maxClips) break;
   }
   return picked.sort((a, b) => b.score - a.score);
@@ -380,17 +558,19 @@ export function viralClipsToSegs(clips: ViralClipSuggestion[]): Seg[] {
     start: c.start,
     end: c.end,
     title: c.title,
-    description: `Viral Score: ${c.score}/100 · ${c.reason}`,
+    description: `${c.reason}\n\n${c.hashtags.join(" ")}`.trim(),
     viralScore: c.score,
     viralReason: c.reason,
     viralAnalysis: c.analysis,
+    hashtags: c.hashtags,
+    tags: c.tags,
   }));
 }
 
 /**
  * Smart Auto-Reframe: detects the speaker's face (via MediaPipe BlazeFace, native FaceDetector,
  * or visual saliency fallback) + crops out letterbox black bars, and returns exact
- * zoom / panX / panY for 9:16 Zoom & Crop using the exact inverse of editor.ts framing().
+ * zoom / panX / panY for 9:16 Zoom & Crop.
  */
 export interface AutoReframeResult {
   zoom: number;

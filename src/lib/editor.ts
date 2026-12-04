@@ -33,6 +33,8 @@ export interface Seg {
   viralScore?: number;
   viralReason?: string;
   viralAnalysis?: string;
+  hashtags?: string[];
+  tags?: string[];
   favorite?: boolean;
 }
 

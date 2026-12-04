@@ -388,11 +388,12 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
       // 2. Voice transcription (unless pure Reframe mode with captions off)
       if (config.mode !== "reframe") {
+        // Transcribe 100% of videos up to 15 minutes so every part has full captions; only window very long videos (>15 min).
         const wantWindows =
           config.mode === "shorts" &&
           config.moments === "best" &&
           config.provider === "local" &&
-          meta.duration > 240;
+          meta.duration > 900;
 
         const targetLen = config.shortsLength === "auto" ? 38 : config.shortsLength;
         const targetCount = config.clipCount === "auto" ? 10 : config.clipCount;
@@ -439,6 +440,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           clipCount: config.clipCount,
           targetLen: config.shortsLength,
           language: detectedLanguage || config.sourceLanguage,
+          sourceTitle: niceName(file.name),
         });
         segs = viralClipsToSegs(clips);
       } else {
@@ -689,7 +691,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             type: "video/mp4",
             blob: r.blob,
             title: (seg.title?.trim() || `${activeProject.name} #${partNo}`).slice(0, 100),
-            description: `${seg.description ?? ""}\n\n#Shorts`.trim(),
+            description: `${seg.viralAnalysis || seg.description || ""}\n\n${(seg.hashtags?.length ? seg.hashtags : ["#Shorts"]).join(" ")}`.trim(),
             index: partNo,
             duration: seg.end - seg.start,
           },
@@ -771,7 +773,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           rendered
             .map(
               (r) =>
-                `${r.name}\nTitle: ${r.seg.title || `Short ${r.partNo}`}\nVirality: ${r.seg.viralScore ?? "-"}/100\nDuration: ${formatTime(r.seg.end - r.seg.start)}\nAnalysis: ${r.seg.viralAnalysis || r.seg.viralReason || "-"}`,
+                `${r.name}\nTitle: ${r.seg.title || `Short ${r.partNo}`}\nVirality: ${r.seg.viralScore ?? "-"}/100\nDuration: ${formatTime(r.seg.end - r.seg.start)}\nAnalysis: ${r.seg.viralAnalysis || r.seg.viralReason || "-"}\nHashtags: ${(r.seg.hashtags ?? []).join(" ") || "-"}\nTags: ${(r.seg.tags ?? []).join(", ") || "-"}`,
             )
             .join(`\n${"-".repeat(40)}\n`),
         );
@@ -785,7 +787,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             type: "video/mp4",
             blob: r.blob,
             title: (r.seg.title?.trim() || `${project.name} #${r.partNo}`).slice(0, 100),
-            description: r.seg.viralAnalysis || r.seg.description || "",
+            description: `${r.seg.viralAnalysis || r.seg.description || ""}\n\n${(r.seg.hashtags?.length ? r.seg.hashtags : ["#Shorts"]).join(" ")}`.trim(),
             index: r.partNo,
             duration: r.seg.end - r.seg.start,
           })),
@@ -1079,7 +1081,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                         {p.fileName}
                       </div>
                       <div className="text-[12px] text-[#64748b] mt-0.5">
-                        {p.config.aspect} · {p.config.moments === "continuous" ? "Continuous" : "Best moments"}
+                        {p.config.aspect} · {p.config.moments === "continuous" ? "Full Video (0s miss)" : "Auto Viral Cuts"}
                       </div>
                     </div>
                   </button>
@@ -1450,6 +1452,48 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                         </p>
                       )}
                     </div>
+
+                    {/* Auto-Generated Hashtags & Tags */}
+                    {((seg.hashtags && seg.hashtags.length > 0) || (seg.tags && seg.tags.length > 0)) && (
+                      <div className="rounded-2xl border border-[#e5e7eb] bg-white p-3.5 sm:p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12.5px] font-bold text-[#0f172a]">Auto Tags &amp; Hashtags</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const allText = `${(seg.hashtags ?? []).join(" ")}\nTags: ${(seg.tags ?? []).join(", ")}`.trim();
+                              navigator.clipboard?.writeText(allText);
+                              setCopiedId(`tags_${seg.id}`);
+                              setTimeout(() => setCopiedId(null), 1500);
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                          >
+                            {copiedId === `tags_${seg.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                            {copiedId === `tags_${seg.id}` ? "Copied" : "Copy tags"}
+                          </button>
+                        </div>
+
+                        {seg.hashtags && seg.hashtags.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {seg.hashtags.map((ht) => (
+                              <span
+                                key={ht}
+                                className="px-2.5 py-1 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[11.5px] font-semibold text-[#0f172a]"
+                              >
+                                {ht}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {seg.tags && seg.tags.length > 0 && (
+                          <div className="text-[11.5px] text-[#64748b] leading-relaxed">
+                            <span className="font-semibold text-[#475569]">YouTube tags: </span>
+                            {seg.tags.join(", ")}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
