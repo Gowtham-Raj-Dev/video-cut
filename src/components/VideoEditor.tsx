@@ -208,8 +208,23 @@ const inputCls = "w-full text-xs bg-[color:var(--card-alt)] border border-[color
  * VideoCut Studio: one tool to cut a video into parts or Shorts and to edit it
  * (trim, frame, color, text, sound, speed), then export one video or every part.
  */
-/** `app`: the page IS the studio (home page and inside UTubeFlow) — it opens straight into the editor, even before a video is chosen. */
-export function VideoEditor({ app = false }: { app?: boolean }) {
+export interface VideoEditorSeed {
+  file: File;
+  edit: EditState;
+  tracks: AudioTrackInfo[];
+  selectedSegId?: string;
+}
+
+/** `app`: the page IS the studio — opens straight into the editor. */
+export function VideoEditor({
+  app = false,
+  initialSeed,
+  onBack,
+}: {
+  app?: boolean;
+  initialSeed?: VideoEditorSeed;
+  onBack?: () => void;
+}) {
   // Source
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
@@ -242,7 +257,8 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
     setMounted(true);
     setEmbedded(isEmbedRequested());
   }, []);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(!!initialSeed);
+  const seedApplied = useRef(false);
   const [splitMode, setSplitMode] = useState<"ai" | "every" | "equal" | "manual">("every");
   const [equalCount, setEqualCount] = useState(2);
   const [everyLen, setEveryLen] = useState(30);
@@ -1428,7 +1444,29 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
     setSentNote("Opening UTubeFlow… sign in there if it asks.");
   };
 
+  useEffect(() => {
+    if (!initialSeed || seedApplied.current) return;
+    seedApplied.current = true;
+    const f = initialSeed.file;
+    setUrl((old) => {
+      if (old) URL.revokeObjectURL(old);
+      return URL.createObjectURL(f);
+    });
+    setFile(f);
+    setTracks(initialSeed.tracks ?? []);
+    setEdit(initialSeed.edit);
+    if (initialSeed.selectedSegId) setSelSeg(initialSeed.selectedSegId);
+    setSingleTitle(niceName(f).slice(0, 100));
+    setTool("parts");
+    setPanelOpen(true);
+  }, [initialSeed, setEdit]);
+
   const reset = () => {
+    if (onBack) {
+      pause();
+      onBack();
+      return;
+    }
     if (hist.current.past.length > 0 && !confirm("Close this video and start over?")) return;
     pause();
     if (url) URL.revokeObjectURL(url);
@@ -1586,8 +1624,14 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
             {/* Top bar */}
             <header className="ed-top flex items-center gap-2 sm:gap-3 px-2 sm:px-4 min-w-0">
               {file && !embedded && (
-                <button onClick={reset} className="ed-btn w-9 h-9 shrink-0" title="Close this video" aria-label="Close this video">
+                <button
+                  onClick={reset}
+                  className={onBack ? "ed-btn-line h-8 px-2.5 text-xs shrink-0" : "ed-btn w-9 h-9 shrink-0"}
+                  title={onBack ? "Back to Shorts" : "Close this video"}
+                  aria-label={onBack ? "Back to Shorts" : "Close this video"}
+                >
                   <ArrowLeft className="w-4 h-4" />
+                  {onBack && <span className="hidden sm:inline">Shorts</span>}
                 </button>
               )}
               <span className="w-8 h-8 rounded-lg btn-primary flex items-center justify-center shrink-0">
@@ -1936,7 +1980,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                                   <button type="button" onClick={() => playPart(s)} className="flex-1 min-w-0 flex items-center gap-2 text-left">
                                     <span className="font-display text-xs font-bold text-[color:var(--fg)] shrink-0">{multi ? `Part ${i + 1}` : "Whole clip"}</span>
                                     {typeof s.viralScore === "number" && (
-                                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                                         {s.viralScore}
                                       </span>
                                     )}
@@ -2353,7 +2397,7 @@ export function VideoEditor({ app = false }: { app?: boolean }) {
                       <div className="label flex items-center justify-between">
                         <span>{activeSeg && multi ? `Part ${segs.indexOf(activeSeg) + 1}` : "Clip"}</span>
                         {typeof activeSeg?.viralScore === "number" && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Viral {activeSeg.viralScore}/100
                           </span>
                         )}

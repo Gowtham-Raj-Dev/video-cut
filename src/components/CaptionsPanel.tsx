@@ -89,7 +89,7 @@ export function CaptionsPanel({
   const [language, setLanguage] = useState("auto");
   const [task, setTask] = useState<"transcribe" | "translate">("transcribe");
   const [provider, setProvider] = useState<"local" | "groq" | "openai">("local");
-  const [modelId, setModelId] = useState<WhisperModelId>("Xenova/whisper-tiny");
+  const [modelId, setModelId] = useState<WhisperModelId>("Xenova/whisper-base");
   const [scope, setScope] = useState<"part" | "full">(activeRange ? "part" : "full");
   const [apiKey, setApiKey] = useState("");
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -256,9 +256,10 @@ export function CaptionsPanel({
                 <label className="block space-y-1">
                   <span className="label">Local Model</span>
                   <select value={modelId} onChange={(e) => setModelId(e.target.value as WhisperModelId)} className={inputCls}>
-                    <option value="Xenova/whisper-tiny">Multilingual Tiny (~40MB · Fast)</option>
+                    <option value="Xenova/whisper-base">Multilingual Base (~75MB · Recommended for Tamil)</option>
+                    <option value="Xenova/whisper-small">Multilingual Small (~240MB · Highest Tamil/Indic Accuracy)</option>
+                    <option value="Xenova/whisper-tiny">Multilingual Tiny (~40MB · Fastest)</option>
                     <option value="Xenova/whisper-tiny.en">English Only Tiny (~40MB · Crisp)</option>
-                    <option value="Xenova/whisper-base">Multilingual Base (~75MB · Better Tamil/Hindi)</option>
                   </select>
                 </label>
                 {language !== "english" && (
@@ -340,11 +341,11 @@ export function CaptionsPanel({
             )}
 
             {!transcribing && aiStatus && !aiError && (
-              <div className="text-[11px] font-medium text-emerald-400 px-1">{aiStatus}</div>
+              <div className="text-[11px] font-medium text-emerald-700 px-1">{aiStatus}</div>
             )}
 
             {aiError && (
-              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-300 leading-relaxed">
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-700 leading-relaxed">
                 {aiError}
               </div>
             )}

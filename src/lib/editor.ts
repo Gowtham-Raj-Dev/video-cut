@@ -32,6 +32,8 @@ export interface Seg {
   /** AI Virality score (0-100) and reason when detected by AI Viral Finder. */
   viralScore?: number;
   viralReason?: string;
+  viralAnalysis?: string;
+  favorite?: boolean;
 }
 
 export interface TextLayer {

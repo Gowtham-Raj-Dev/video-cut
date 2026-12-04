@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { VideoEditor } from "@/components/VideoEditor";
+import { KlapWorkspace } from "@/components/KlapWorkspace";
 import { OG_IMAGE } from "@/lib/site";
 
-const TITLE = "VideoCut Studio — Cut, Split & Edit Videos Online";
+const TITLE = "VideoCut Studio — AI Shorts Cutter & Auto Captions";
 const DESCRIPTION =
-  "Open VideoCut Studio: split videos into Shorts or equal parts, trim, resize to 9:16, add text, music and speed, then export every part. Free, in your browser.";
+  "Turn long videos into viral 9:16 Shorts with Tamil, English, Hindi, Kannada & Telugu voice detection, animated Klap captions, auto-reframe and UTubeFlow scheduling.";
 
 export const metadata: Metadata = {
   title: { absolute: TITLE },
@@ -20,12 +20,12 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: [{ url: OG_IMAGE.url, alt: OG_IMAGE.alt }] },
 };
 
-/** The studio as a full-screen app — opens straight into the editor. UTubeFlow embeds this page. */
+/** Full-page pure white Klap-style Shorts workspace — no forced editor jump on entry. */
 export default function CutterPage() {
   return (
-    <>
-      <h1 className="sr-only">VideoCut Studio — free online video cutter and editor</h1>
-      <VideoEditor app />
-    </>
+    <div className="klap-full-page">
+      <h1 className="sr-only">VideoCut Studio — free online AI video shorts cutter and auto captions</h1>
+      <KlapWorkspace fullPage />
+    </div>
   );
 }

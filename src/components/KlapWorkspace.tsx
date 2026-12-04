@@ -1,0 +1,1455 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { saveAs } from "file-saver";
+import JSZip from "jszip";
+import {
+  ArrowLeft,
+  CalendarClock,
+  Check,
+  ChevronRight,
+  CircleCheck,
+  Copy,
+  Download,
+  ExternalLink,
+  Film,
+  FolderArchive,
+  Languages,
+  Loader2,
+  Pencil,
+  Plus,
+  Scissors,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { CreateShortsModal } from "@/components/CreateShortsModal";
+import { ShortPreviewPlayer } from "@/components/ShortPreviewPlayer";
+import { VideoEditor, VideoEditorSeed } from "@/components/VideoEditor";
+import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
+import {
+  autoTranscribeVideo,
+  cancelTranscribe,
+  detectSpeechWindows,
+  extractMonoAudio16k,
+  getLanguageLabel,
+} from "@/lib/ai-transcribe";
+import { AudioTrackInfo, parseMediaMetadata } from "@/lib/audio-detector";
+import { EditState, Seg, defaultEdit, exportEdit, sortedSegs } from "@/lib/editor";
+import { EmbedClip, UTUBEFLOW_TAB, UTUBEFLOW_URL, isAllowedParent, isEmbedRequested } from "@/lib/embed";
+import { extractAudioPreview } from "@/lib/ffmpeg-processor";
+import { formatBytes, formatTime } from "@/lib/formatters";
+import {
+  KlapGenerationConfig,
+  SavedVideoProject,
+  deleteProject,
+  getProject,
+  listProjects,
+  saveProject,
+} from "@/lib/project-store";
+import { SubtitleCue, exportSrt } from "@/lib/subtitles";
+
+const SHOW_LOCAL_SAMPLE = process.env.NODE_ENV !== "production";
+const LOCAL_SAMPLE = "[Toonworld4all] Jackie Chan Adventures S01E01 Remastered 720p HEVC 10bit WEB-DL Multi Audio.mkv";
+
+function niceName(name: string): string {
+  return (
+    name
+      .replace(/\.[^/.]+$/, "")
+      .replace(/\[[^\]]*\]/g, "")
+      .replace(/[_.]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || "Video"
+  );
+}
+
+function safeSlug(name: string): string {
+  return (
+    name
+      .replace(/\.[^/.]+$/, "")
+      .replace(/[^\w-]+/g, "_")
+      .replace(/_+/g, "_")
+      .slice(0, 50) || "video"
+  );
+}
+
+async function probeVideoMeta(
+  file: File,
+): Promise<{ duration: number; width: number; height: number; thumbnailUrl: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const v = document.createElement("video");
+    v.muted = true;
+    v.preload = "auto";
+    v.playsInline = true;
+    v.src = url;
+
+    await new Promise<void>((resolve, reject) => {
+      const to = setTimeout(() => resolve(), 6000);
+      v.onloadeddata = () => {
+        clearTimeout(to);
+        resolve();
+      };
+      v.onerror = () => {
+        clearTimeout(to);
+        reject(new Error("Could not read video metadata"));
+      };
+    });
+
+    if (!Number.isFinite(v.duration) && v.readyState >= 1) {
+      v.currentTime = 1e101;
+      await new Promise<void>((r) => setTimeout(r, 800));
+    }
+
+    const duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const width = v.videoWidth || 1920;
+    const height = v.videoHeight || 1080;
+
+    // Seek past any opening black frame for a clean thumbnail
+    let thumbnailUrl = "";
+    if (duration > 0 && v.readyState >= 2) {
+      const seekTime = Math.min(duration * 0.12, Math.max(0.5, Math.min(4, duration * 0.05)));
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          v.removeEventListener("seeked", done);
+          resolve();
+        };
+        v.addEventListener("seeked", done);
+        v.currentTime = seekTime;
+        setTimeout(done, 2500);
+      });
+      try {
+        const c = document.createElement("canvas");
+        c.width = 480;
+        c.height = Math.max(180, Math.round((480 * height) / width));
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(v, 0, 0, c.width, c.height);
+          thumbnailUrl = c.toDataURL("image/jpeg", 0.78);
+        }
+      } catch {}
+    }
+
+    return { duration, width, height, thumbnailUrl };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export interface KlapWorkspaceProps {
+  /** Full standalone workspace mode (e.g. /cutter/) vs embedded section inside landing page. */
+  fullPage?: boolean;
+}
+
+export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
+  // Navigation & view state
+  const [view, setView] = useState<"videos" | "results" | "editor">("videos");
+  const [projects, setProjects] = useState<SavedVideoProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(true);
+
+  // Staged file before clicking Generate / opening CreateShortsModal
+  const [stagedFile, setStagedFile] = useState<File | null>(null);
+  const [stagedMeta, setStagedMeta] = useState<{
+    duration: number;
+    width: number;
+    height: number;
+    thumbnailUrl: string;
+    tracks: AudioTrackInfo[];
+  } | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [loadingSample, setLoadingSample] = useState("");
+
+  // Processing state
+  const [generating, setGenerating] = useState(false);
+  const [genStep, setGenStep] = useState("");
+  const [genProgress, setGenProgress] = useState(0);
+  const [genError, setGenError] = useState("");
+  const genCancelled = useRef(false);
+
+  // Active project in Results view
+  const [activeProject, setActiveProject] = useState<SavedVideoProject | null>(null);
+  const [activeFile, setActiveFile] = useState<File | null>(null);
+  const [activeVideoUrl, setActiveVideoUrl] = useState("");
+  const [langAudioUrl, setLangAudioUrl] = useState("");
+  const [activeSegIdx, setActiveSegIdx] = useState(0);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Per-clip export / batch export / UTubeFlow state
+  const [clipExports, setClipExports] = useState<Record<string, { blob: Blob; name: string }>>({});
+  const [exportingClipId, setExportingClipId] = useState<string | null>(null);
+  const [exportingClipPct, setExportingClipPct] = useState(0);
+  const [batchWorking, setBatchWorking] = useState<"zip" | "utubeflow" | null>(null);
+  const [batchPct, setBatchPct] = useState(0);
+  const [batchStatus, setBatchStatus] = useState("");
+  const [utubeNote, setUtubeNote] = useState("");
+
+  // UTubeFlow embed / tab link
+  const [embedParent, setEmbedParent] = useState<string | null>(null);
+  const [embedded, setEmbedded] = useState(false);
+  const linkWin = useRef<Window | null>(null);
+  const linkOrigin = useRef<string | null>(null);
+  const pendingSend = useRef<{ kind: "short" | "video"; clips: EmbedClip[] } | null>(null);
+
+  // Editor handoff seed
+  const [editorSeed, setEditorSeed] = useState<VideoEditorSeed | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // Load saved projects from IndexedDB on mount
+  const refreshProjects = useCallback(async () => {
+    const list = await listProjects();
+    setProjects(list);
+    setLoadingProjects(false);
+  }, []);
+
+  useEffect(() => {
+    refreshProjects();
+    setEmbedded(isEmbedRequested());
+  }, [refreshProjects]);
+
+  // UTubeFlow postMessage listeners
+  useEffect(() => {
+    if (isEmbedRequested()) {
+      const hello = () => {
+        try {
+          window.parent.postMessage({ type: "videocut:ready", view: "studio" }, "*");
+        } catch {}
+      };
+      const onMessage = (ev: MessageEvent) => {
+        if (!isAllowedParent(ev.origin) || ev.source !== window.parent) return;
+        const data = ev.data as { type?: string; count?: number };
+        if (data?.type === "utubeflow:init") setEmbedParent(ev.origin);
+        else if (data?.type === "utubeflow:received") {
+          setBatchWorking(null);
+          setUtubeNote(`${data.count ?? 0} clip${data.count === 1 ? "" : "s"} added to Ready to Post`);
+        }
+      };
+      window.addEventListener("message", onMessage);
+      hello();
+      const retry = setInterval(hello, 1000);
+      const stop = setTimeout(() => clearInterval(retry), 6000);
+      return () => {
+        window.removeEventListener("message", onMessage);
+        clearInterval(retry);
+        clearTimeout(stop);
+      };
+    }
+
+    const onMessage = (ev: MessageEvent) => {
+      if (!linkWin.current || ev.source !== linkWin.current || !isAllowedParent(ev.origin)) return;
+      const data = ev.data as { type?: string; count?: number };
+      if (data?.type === "utubeflow:hello") {
+        linkOrigin.current = ev.origin;
+        linkWin.current.postMessage({ type: "videocut:linked" }, ev.origin);
+        const p = pendingSend.current;
+        if (p) {
+          pendingSend.current = null;
+          linkWin.current.postMessage({ type: "videocut:clips", ...p }, ev.origin);
+          setUtubeNote("Sending clips to UTubeFlow…");
+        }
+      } else if (data?.type === "utubeflow:received") {
+        setBatchWorking(null);
+        setUtubeNote(`${data.count ?? 0} clip${data.count === 1 ? "" : "s"} added to your UTubeFlow upload queue!`);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  // Manage object URLs cleanly when active project changes
+  useEffect(() => {
+    if (!activeFile) {
+      setActiveVideoUrl("");
+      setLangAudioUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(activeFile);
+    setActiveVideoUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [activeFile]);
+
+  // Extract multi-audio track preview when project uses non-default track
+  useEffect(() => {
+    if (!activeFile || !activeProject) return;
+    if (activeProject.tracks.length < 2 || activeProject.config.audioTrack < 0) {
+      setLangAudioUrl("");
+      return;
+    }
+    let alive = true;
+    extractAudioPreview(activeFile, activeProject.config.audioTrack, 360)
+      .then((u) => {
+        if (alive) setLangAudioUrl(u);
+      })
+      .catch(() => {
+        if (alive) setLangAudioUrl("");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeFile, activeProject]);
+
+  // Handle selecting or dropping a video file
+  const handleSelectFile = useCallback(async (f: File) => {
+    if (!f.type.startsWith("video/") && !/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(f.name)) {
+      alert("Please choose a video file (MP4, MOV, MKV, WebM…).");
+      return;
+    }
+    setStagedFile(f);
+    setGenError("");
+    setProbing(true);
+    try {
+      const [meta, parsed] = await Promise.all([
+        probeVideoMeta(f),
+        parseMediaMetadata(f).catch(() => ({ duration: 0, width: 0, height: 0, tracks: [] as AudioTrackInfo[] })),
+      ]);
+      const duration = meta.duration || parsed.duration || 30;
+      const width = meta.width || parsed.width || 1920;
+      const height = meta.height || parsed.height || 1080;
+      setStagedMeta({
+        duration,
+        width,
+        height,
+        thumbnailUrl: meta.thumbnailUrl,
+        tracks: parsed.tracks ?? [],
+      });
+      setModalOpen(true);
+    } catch {
+      alert("Could not open this video file. Please try another MP4, MOV, or MKV.");
+    } finally {
+      setProbing(false);
+    }
+  }, []);
+
+  const loadSample = async (which: "mp4" | "multi") => {
+    try {
+      setLoadingSample(which);
+      const path = which === "mp4" ? "/samples/saucer-siege-3min.mp4" : `/${encodeURIComponent(LOCAL_SAMPLE)}`;
+      const r = await fetch(path);
+      if (!r.ok) throw new Error();
+      const blob = await r.blob();
+      await handleSelectFile(
+        new File([blob], which === "mp4" ? "saucer-siege-gameplay.mp4" : LOCAL_SAMPLE, {
+          type: which === "mp4" ? "video/mp4" : "video/x-matroska",
+        }),
+      );
+    } catch {
+      alert("Could not load sample video. Please upload your own video file.");
+    } finally {
+      setLoadingSample("");
+    }
+  };
+
+  // Run the Klap generation pipeline (Audio -> Tamil/Multilingual Voice -> Viral/Continuous Cut -> Auto-Reframe -> Save)
+  const runGeneration = async (config: KlapGenerationConfig) => {
+    const file = stagedFile || activeFile;
+    const meta = stagedMeta || (activeProject ? {
+      duration: activeProject.duration,
+      width: activeProject.width,
+      height: activeProject.height,
+      thumbnailUrl: activeProject.thumbnailDataUrl,
+      tracks: activeProject.tracks,
+    } : null);
+
+    if (!file || !meta) return;
+
+    setModalOpen(false);
+    setGenerating(true);
+    setGenError("");
+    setGenProgress(4);
+    setGenStep("Extracting audio track…");
+    genCancelled.current = false;
+
+    try {
+      let cues: SubtitleCue[] = [];
+      let audioSamples: Float32Array | undefined;
+      let detectedLanguage = config.sourceLanguage !== "auto" ? config.sourceLanguage : undefined;
+
+      // 1. Extract mono 16kHz audio
+      audioSamples = await extractMonoAudio16k(file, config.audioTrack, (s) => setGenStep(s));
+      if (genCancelled.current) throw new Error("Cancelled");
+      setGenProgress(15);
+
+      // 2. Voice transcription (unless pure Reframe mode with captions off)
+      if (config.mode !== "reframe") {
+        const wantWindows =
+          config.mode === "shorts" &&
+          config.moments === "best" &&
+          config.provider === "local" &&
+          meta.duration > 240;
+
+        const targetLen = config.shortsLength === "auto" ? 38 : config.shortsLength;
+        const targetCount = config.clipCount === "auto" ? 10 : config.clipCount;
+        const windows = wantWindows
+          ? detectSpeechWindows(audioSamples, meta.duration, Math.min(22, targetCount + 6), targetLen)
+          : undefined;
+
+        setGenStep(
+          config.sourceLanguage === "tamil"
+            ? "Understanding Tamil voice & generating captions…"
+            : "Detecting language & understanding voice…",
+        );
+
+        const tr = await autoTranscribeVideo({
+          file,
+          audioTrack: config.audioTrack,
+          language: config.sourceLanguage,
+          modelId: config.modelId,
+          provider: config.provider,
+          apiKey: config.apiKey,
+          maxWordsPerLine: config.captionStyle.maxWordsPerLine,
+          audioSamples,
+          windows,
+          onStatus: (s) => setGenStep(s),
+          onProgress: (p) => setGenProgress(15 + Math.round(p * 0.65)),
+        });
+        cues = tr.cues;
+        if (tr.detectedLanguage) detectedLanguage = tr.detectedLanguage;
+      }
+
+      if (genCancelled.current) throw new Error("Cancelled");
+      setGenProgress(84);
+
+      // 3. Cut shorts or keep whole video
+      let segs: Seg[];
+      if (config.mode === "shorts") {
+        setGenStep(
+          config.moments === "continuous"
+            ? "Cutting continuous voice-aligned shorts…"
+            : "Scoring viral hooks & picking best shorts…",
+        );
+        const clips = findViralClips(meta.duration, cues, audioSamples, {
+          mode: config.moments,
+          clipCount: config.clipCount,
+          targetLen: config.shortsLength,
+          language: detectedLanguage || config.sourceLanguage,
+        });
+        segs = viralClipsToSegs(clips);
+      } else {
+        segs = [
+          {
+            id: `full_${Date.now().toString(36)}`,
+            start: 0,
+            end: meta.duration,
+            title: niceName(file.name),
+            description:
+              config.mode === "captions"
+                ? "Full video with animated AI captions"
+                : `Reframed to ${config.aspect}`,
+            viralScore: 90,
+            viralReason: config.mode === "captions" ? "Full captioned video" : `Reframed ${config.aspect}`,
+            viralAnalysis:
+              detectedLanguage === "tamil"
+                ? "முழு வீடியோவிலும் குரலுக்கு ஏற்ப அனிமேஷன் வசனங்கள் மற்றும் சரியான ஃபிரேமிங் இணைக்கப்பட்டுள்ளது."
+                : "Full video formatted with synchronized captions and clean aspect framing.",
+          },
+        ];
+      }
+
+      setGenProgress(92);
+      setGenStep("Smart auto-reframing speaker…");
+
+      // 4. Smart Auto-Reframe probe
+      let reframe = { zoom: 1, panX: 0, panY: 0 };
+      if (config.aspect !== "original") {
+        try {
+          const probeUrl = URL.createObjectURL(file);
+          const probeVid = document.createElement("video");
+          probeVid.muted = true;
+          probeVid.playsInline = true;
+          probeVid.src = probeUrl;
+          await new Promise<void>((resolve) => {
+            const to = setTimeout(resolve, 4000);
+            probeVid.onloadeddata = () => {
+              clearTimeout(to);
+              resolve();
+            };
+            probeVid.onerror = () => {
+              clearTimeout(to);
+              resolve();
+            };
+          });
+          if (probeVid.readyState >= 2) {
+            const seekTo = segs[0] ? Math.min(segs[0].start + 1.5, segs[0].end) : Math.min(2, meta.duration / 2);
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                probeVid.removeEventListener("seeked", done);
+                resolve();
+              };
+              probeVid.addEventListener("seeked", done);
+              probeVid.currentTime = seekTo;
+              setTimeout(done, 2000);
+            });
+            const pan = await detectAutoReframePan(probeVid, 0);
+            reframe = { zoom: pan.zoom, panX: pan.panX, panY: pan.panY };
+          }
+          URL.revokeObjectURL(probeUrl);
+        } catch {}
+      }
+
+      // 5. Save project to IndexedDB
+      const project: SavedVideoProject = {
+        id: activeProject && activeFile === file ? activeProject.id : `proj_${Date.now().toString(36)}`,
+        name: niceName(file.name),
+        fileName: file.name,
+        fileType: file.type || "video/mp4",
+        fileSize: file.size,
+        createdAt: Date.now(),
+        duration: meta.duration,
+        width: meta.width,
+        height: meta.height,
+        thumbnailDataUrl: meta.thumbnailUrl,
+        detectedLanguage,
+        tracks: meta.tracks,
+        config,
+        segs,
+        cues,
+        reframe,
+        videoBlob: file,
+      };
+
+      setGenProgress(97);
+      setGenStep("Saving project…");
+      await saveProject(project);
+      await refreshProjects();
+
+      setClipExports({});
+      setActiveProject(project);
+      setActiveFile(file);
+      setActiveSegIdx(0);
+      setStagedFile(null);
+      setStagedMeta(null);
+      setUtubeNote("");
+      setView("results");
+      setGenProgress(100);
+
+      // If user chose Auto post to UTubeFlow, kick off batch send automatically
+      if (config.autoPost !== "off") {
+        setTimeout(() => {
+          handleBatchAction("utubeflow", project, file);
+        }, 300);
+      }
+    } catch (err: any) {
+      if (err?.message !== "Cancelled") {
+        setGenError(err?.message || "Could not generate shorts for this video.");
+      }
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  // Open a previously generated project from the Videos grid
+  const openSavedProject = async (summary: SavedVideoProject) => {
+    const full = (await getProject(summary.id)) ?? summary;
+    if (!full.videoBlob) {
+      alert("The source video blob for this older project is no longer stored. Please upload the video again.");
+      return;
+    }
+    const f =
+      full.videoBlob instanceof File
+        ? full.videoBlob
+        : new File([full.videoBlob], full.fileName, { type: full.fileType || "video/mp4" });
+    setClipExports({});
+    setActiveProject(full);
+    setActiveFile(f);
+    setActiveSegIdx(0);
+    setUtubeNote("");
+    setView("results");
+  };
+
+  const buildEditForSegs = (project: SavedVideoProject, segs: Seg[]): EditState => {
+    const base = defaultEdit(project.duration);
+    return {
+      ...base,
+      segs,
+      aspect: project.config.aspect,
+      fit: "fill",
+      zoom: project.reframe.zoom,
+      panX: project.reframe.panX,
+      panY: project.reframe.panY,
+      subtitles: project.cues,
+      captionStyle: {
+        ...project.config.captionStyle,
+        enabled: project.config.captionsEnabled,
+      },
+      audioTrack: project.config.audioTrack,
+    };
+  };
+
+  const renderSingleShort = async (
+    project: SavedVideoProject,
+    file: File,
+    seg: Seg,
+    partNo: number,
+  ): Promise<{ blob: Blob; name: string }> => {
+    const cached = clipExports[seg.id];
+    if (cached) return cached;
+
+    const edit = buildEditForSegs(project, [seg]);
+    if (project.config.introTitle && seg.title?.trim()) {
+      edit.texts = [
+        {
+          id: "intro",
+          text: seg.title.trim(),
+          x: 0.5,
+          y: 0.16,
+          size: 4.5,
+          color: "#ffffff",
+          style: "box",
+          bold: true,
+          from: 0,
+          to: Math.min(3.2, Math.max(1.2, (seg.end - seg.start) * 0.45)),
+        },
+      ];
+    }
+
+    const res = await exportEdit({
+      file,
+      edit,
+      width: project.width,
+      height: project.height,
+      res: 720,
+      crf: 24,
+      partNo,
+      strict: false,
+      onProgress: (p) => setExportingClipPct(p),
+    });
+
+    const outName = `${safeSlug(project.fileName)}_Short_${String(partNo).padStart(2, "0")}.mp4`;
+    const result = { blob: res.blob, name: outName };
+    setClipExports((prev) => ({ ...prev, [seg.id]: result }));
+    return result;
+  };
+
+  const handleDownloadShort = async (seg: Seg, partNo: number) => {
+    if (!activeProject || !activeFile) return;
+    setExportingClipId(seg.id);
+    setExportingClipPct(0);
+    try {
+      const r = await renderSingleShort(activeProject, activeFile, seg, partNo);
+      saveAs(r.blob, r.name);
+    } catch (err: any) {
+      alert(err?.message || "Could not export this short.");
+    } finally {
+      setExportingClipId(null);
+    }
+  };
+
+  const sendClipsToUTubeFlow = (clips: EmbedClip[], kind: "short" | "video") => {
+    if (embedParent) {
+      window.parent.postMessage({ type: "videocut:clips", kind, clips }, embedParent);
+      setUtubeNote(`Added ${clips.length} clip${clips.length === 1 ? "" : "s"} to UTubeFlow Ready to Post`);
+      return;
+    }
+    if (linkWin.current && !linkWin.current.closed && linkOrigin.current) {
+      linkWin.current.postMessage({ type: "videocut:clips", kind, clips }, linkOrigin.current);
+      linkWin.current.focus();
+      setUtubeNote(`Sent ${clips.length} clip${clips.length === 1 ? "" : "s"} to UTubeFlow!`);
+      return;
+    }
+    const w = window.open(`${UTUBEFLOW_URL}/upload/${kind}?from=videocut`, UTUBEFLOW_TAB);
+    if (!w) {
+      alert("Your browser blocked the UTubeFlow tab. Please allow pop-ups and try again.");
+      return;
+    }
+    linkWin.current = w;
+    linkOrigin.current = null;
+    pendingSend.current = { kind, clips };
+    setUtubeNote("Opening UTubeFlow… your clips will be added automatically.");
+  };
+
+  const handlePostShortToYouTube = async (seg: Seg, partNo: number) => {
+    if (!activeProject || !activeFile) return;
+    setExportingClipId(seg.id);
+    setExportingClipPct(0);
+    try {
+      const r = await renderSingleShort(activeProject, activeFile, seg, partNo);
+      const kind: "short" | "video" =
+        activeProject.config.aspect === "9:16" || activeProject.config.aspect === "4:5" ? "short" : "video";
+      sendClipsToUTubeFlow(
+        [
+          {
+            name: r.name,
+            type: "video/mp4",
+            blob: r.blob,
+            title: (seg.title?.trim() || `${activeProject.name} #${partNo}`).slice(0, 100),
+            description: `${seg.description ?? ""}\n\n#Shorts`.trim(),
+            index: partNo,
+            duration: seg.end - seg.start,
+          },
+        ],
+        kind,
+      );
+    } catch (err: any) {
+      alert(err?.message || "Could not prepare clip for UTubeFlow.");
+    } finally {
+      setExportingClipId(null);
+    }
+  };
+
+  const handleBatchAction = async (
+    action: "zip" | "utubeflow",
+    projectOverride?: SavedVideoProject,
+    fileOverride?: File,
+  ) => {
+    const project = projectOverride ?? activeProject;
+    const file = fileOverride ?? activeFile;
+    if (!project || !file) return;
+
+    setBatchWorking(action);
+    setBatchPct(0);
+    setBatchStatus(`Preparing ${project.segs.length} clips…`);
+
+    try {
+      const rendered: Array<{ seg: Seg; partNo: number; blob: Blob; name: string }> = [];
+      for (let i = 0; i < project.segs.length; i++) {
+        const seg = project.segs[i];
+        setBatchStatus(`Rendering Short ${i + 1} of ${project.segs.length}…`);
+        const cached = clipExports[seg.id];
+        let out = cached;
+        if (!out) {
+          const edit = buildEditForSegs(project, [seg]);
+          if (project.config.introTitle && seg.title?.trim()) {
+            edit.texts = [
+              {
+                id: "intro",
+                text: seg.title.trim(),
+                x: 0.5,
+                y: 0.16,
+                size: 4.5,
+                color: "#ffffff",
+                style: "box",
+                bold: true,
+                from: 0,
+                to: Math.min(3.2, Math.max(1.2, (seg.end - seg.start) * 0.45)),
+              },
+            ];
+          }
+          const res = await exportEdit({
+            file,
+            edit,
+            width: project.width,
+            height: project.height,
+            res: 720,
+            crf: 24,
+            partNo: i + 1,
+            strict: false,
+            onProgress: (p) => setBatchPct(Math.round(((i + p / 100) / project.segs.length) * 100)),
+          });
+          out = {
+            blob: res.blob,
+            name: `${safeSlug(project.fileName)}_Short_${String(i + 1).padStart(2, "0")}.mp4`,
+          };
+          setClipExports((prev) => ({ ...prev, [seg.id]: out! }));
+        }
+        rendered.push({ seg, partNo: i + 1, ...out });
+        setBatchPct(Math.round(((i + 1) / project.segs.length) * 100));
+      }
+
+      if (action === "zip") {
+        setBatchStatus("Creating ZIP archive…");
+        const zip = new JSZip();
+        for (const r of rendered) zip.file(r.name, r.blob);
+        zip.file(
+          "shorts_summary.txt",
+          rendered
+            .map(
+              (r) =>
+                `${r.name}\nTitle: ${r.seg.title || `Short ${r.partNo}`}\nVirality: ${r.seg.viralScore ?? "-"}/100\nDuration: ${formatTime(r.seg.end - r.seg.start)}\nAnalysis: ${r.seg.viralAnalysis || r.seg.viralReason || "-"}`,
+            )
+            .join(`\n${"-".repeat(40)}\n`),
+        );
+        saveAs(await zip.generateAsync({ type: "blob" }), `${safeSlug(project.fileName)}_shorts.zip`);
+      } else {
+        const kind: "short" | "video" =
+          project.config.aspect === "9:16" || project.config.aspect === "4:5" ? "short" : "video";
+        sendClipsToUTubeFlow(
+          rendered.map((r) => ({
+            name: r.name,
+            type: "video/mp4",
+            blob: r.blob,
+            title: (r.seg.title?.trim() || `${project.name} #${r.partNo}`).slice(0, 100),
+            description: r.seg.viralAnalysis || r.seg.description || "",
+            index: r.partNo,
+            duration: r.seg.end - r.seg.start,
+          })),
+          kind,
+        );
+      }
+    } catch (err: any) {
+      alert(err?.message || "Batch export failed.");
+    } finally {
+      setBatchWorking(null);
+      setBatchStatus("");
+    }
+  };
+
+  const updateSegTitle = async (segId: string, title: string) => {
+    if (!activeProject) return;
+    const nextSegs = activeProject.segs.map((s) => (s.id === segId ? { ...s, title } : s));
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    await saveProject(nextProj);
+  };
+
+  const toggleSegFavorite = async (segId: string) => {
+    if (!activeProject) return;
+    const nextSegs = activeProject.segs.map((s) => (s.id === segId ? { ...s, favorite: !s.favorite } : s));
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    await saveProject(nextProj);
+  };
+
+  const openInStudioEditor = (focusSegId?: string) => {
+    if (!activeProject || !activeFile) return;
+    const edit = buildEditForSegs(activeProject, sortedSegs(activeProject.segs));
+    setEditorSeed({
+      file: activeFile,
+      edit,
+      tracks: activeProject.tracks,
+      selectedSegId: focusSegId ?? activeProject.segs[0]?.id,
+    });
+    setView("editor");
+  };
+
+  // If user explicitly opened the full timeline editor
+  if (view === "editor" && editorSeed) {
+    return (
+      <VideoEditor
+        app
+        initialSeed={editorSeed}
+        onBack={() => {
+          setView("results");
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className={`w-full bg-white text-[#111827] ${fullPage ? "min-h-screen flex flex-col" : ""}`}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*,.mp4,.webm,.mov,.mkv,.avi,.m4v"
+        className="hidden"
+        aria-label="Upload video file"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleSelectFile(f);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Top Klap-style Pure White Header (when fullPage /cutter/) */}
+      {fullPage && !embedded && (
+        <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-sm border-b border-[#f1f5f9]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => setView("videos")}
+              className="flex items-center gap-2.5 text-left"
+            >
+              <span className="w-8 h-8 rounded-lg bg-[#0f172a] text-white flex items-center justify-center">
+                <Scissors className="w-4 h-4" />
+              </span>
+              <span className="font-display font-bold text-[18px] tracking-tight text-[#0f172a]">
+                VideoCut
+              </span>
+            </button>
+
+            <nav className="hidden sm:flex items-center gap-6 text-[13.5px] font-medium text-[#64748b]">
+              <button
+                type="button"
+                onClick={() => setView("videos")}
+                className={`transition-colors hover:text-[#0f172a] ${
+                  view === "videos" ? "text-[#0f172a] font-semibold" : ""
+                }`}
+              >
+                Videos
+              </button>
+              <a
+                href={UTUBEFLOW_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 hover:text-[#0f172a] transition-colors"
+              >
+                UTubeFlow <ExternalLink className="w-3 h-3" />
+              </a>
+              <a href="/" className="hover:text-[#0f172a] transition-colors">
+                Home
+              </a>
+            </nav>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-9 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                New video
+              </button>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* ==================== VIEW 1: VIDEOS HOME (Screenshot 1) ==================== */}
+      {view === "videos" && (
+        <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-10 sm:py-14 space-y-10">
+          <div className="space-y-6">
+            <h1 className="font-display text-3xl sm:text-[34px] font-bold tracking-[-0.02em] text-[#0f172a]">
+              Videos
+            </h1>
+
+            {/* Upload + Generate Pill Bar (Screenshot 1) */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) handleSelectFile(f);
+              }}
+              className={`flex items-center gap-3 rounded-2xl bg-white p-2 pl-4 border transition-all shadow-[0_8px_30px_-10px_rgba(15,23,42,0.1)] ${
+                dragOver ? "border-[#3b82f6] ring-4 ring-[#3b82f6]/10" : "border-[#e5e7eb]"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 min-w-0 flex items-center gap-3 text-left py-2"
+              >
+                <span className="w-8 h-8 rounded-xl bg-[#f8fafc] border border-[#e5e7eb] flex items-center justify-center text-[#374151] shrink-0">
+                  {probing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                </span>
+                <span className="truncate text-[14.5px] text-[#64748b]">
+                  {stagedFile ? (
+                    <span className="font-medium text-[#0f172a]">{stagedFile.name}</span>
+                  ) : dragOver ? (
+                    "Release to upload your video…"
+                  ) : (
+                    "Drop a video file or click to choose (Tamil, English, Hindi, Kannada, Telugu…)"
+                  )}
+                </span>
+              </button>
+
+              {stagedFile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStagedFile(null);
+                    setStagedMeta(null);
+                  }}
+                  className="w-8 h-8 rounded-lg text-[#94a3b8] hover:text-[#0f172a] flex items-center justify-center"
+                  aria-label="Clear file"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={probing}
+                onClick={() => {
+                  if (stagedFile && stagedMeta) setModalOpen(true);
+                  else fileInputRef.current?.click();
+                }}
+                className="h-11 px-5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13.5px] font-semibold inline-flex items-center gap-2 shrink-0 transition-colors"
+              >
+                <Sparkles className="w-4 h-4" />
+                Generate
+              </button>
+            </div>
+
+            {/* Quick sample links */}
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#64748b]">
+              <span>Quick try:</span>
+              <button
+                type="button"
+                disabled={!!loadingSample}
+                onClick={() => loadSample("mp4")}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f8fafc] border border-[#e5e7eb] hover:border-[#cbd5e1] text-[#374151] font-medium transition-colors"
+              >
+                {loadingSample === "mp4" ? <Loader2 className="w-3 h-3 animate-spin" /> : <Film className="w-3 h-3" />}
+                Sample 3-min clip
+              </button>
+              {SHOW_LOCAL_SAMPLE && (
+                <button
+                  type="button"
+                  disabled={!!loadingSample}
+                  onClick={() => loadSample("multi")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f8fafc] border border-[#e5e7eb] hover:border-[#cbd5e1] text-[#374151] font-medium transition-colors"
+                >
+                  {loadingSample === "multi" ? <Loader2 className="w-3 h-3 animate-spin" /> : <Languages className="w-3 h-3" />}
+                  Multi-audio MKV (Tamil/Hindi/Telugu)
+                </button>
+              )}
+              <span className="ml-auto text-[11.5px] text-[#94a3b8]">
+                100% browser private · No watermark
+              </span>
+            </div>
+          </div>
+
+          {genError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 flex items-center justify-between gap-3">
+              <span>{genError}</span>
+              <button type="button" onClick={() => setGenError("")} className="text-rose-500 hover:text-rose-700">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Saved Videos Grid (Screenshot 1) */}
+          {loadingProjects ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="space-y-2.5 animate-pulse">
+                  <div className="aspect-video rounded-2xl bg-[#f1f5f9]" />
+                  <div className="h-4 w-2/3 rounded bg-[#f1f5f9]" />
+                </div>
+              ))}
+            </div>
+          ) : projects.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {projects.map((p) => (
+                <div key={p.id} className="group relative">
+                  <button
+                    type="button"
+                    onClick={() => openSavedProject(p)}
+                    className="w-full text-left space-y-2.5 focus:outline-none"
+                  >
+                    <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-[#0a0a0a] border border-[#e5e7eb] shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:shadow-md">
+                      {p.thumbnailDataUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={p.thumbnailDataUrl}
+                          alt={p.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-white/50">
+                          <Film className="w-8 h-8" />
+                        </div>
+                      )}
+                      <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-black/75 text-white text-[10.5px] font-semibold">
+                          {p.segs.length} {p.segs.length === 1 ? "clip" : "shorts"}
+                        </span>
+                        {p.detectedLanguage && (
+                          <span className="px-2 py-0.5 rounded-md bg-white/90 text-[#0f172a] text-[10.5px] font-semibold">
+                            {getLanguageLabel(p.detectedLanguage).split(" ")[0]}
+                          </span>
+                        )}
+                      </div>
+                      <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/75 text-white font-mono text-[10.5px]">
+                        {formatTime(p.duration)}
+                      </span>
+                    </div>
+                    <div className="px-0.5">
+                      <div className="text-[14px] font-medium text-[#0f172a] truncate" title={p.fileName}>
+                        {p.fileName}
+                      </div>
+                      <div className="text-[12px] text-[#64748b] mt-0.5">
+                        {p.config.aspect} · {p.config.moments === "continuous" ? "Continuous" : "Best moments"}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (!confirm(`Remove "${p.name}" from saved videos?`)) return;
+                      await deleteProject(p.id);
+                      refreshProjects();
+                    }}
+                    title="Delete saved project"
+                    aria-label="Delete saved project"
+                    className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 hover:bg-rose-600 text-white flex items-center justify-center transition-all"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {/* ==================== VIEW 2: SHORTS RESULTS PAGE (Screenshot 6) ==================== */}
+      {view === "results" && activeProject && (
+        <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-8 sm:py-10 space-y-6">
+          {/* Breadcrumb */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-[#64748b]">
+            <button
+              type="button"
+              onClick={() => setView("videos")}
+              className="hover:text-[#0f172a] font-medium inline-flex items-center gap-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Videos
+            </button>
+            <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8]" />
+            <span className="truncate max-w-[420px] text-[#374151]" title={activeProject.fileName}>
+              {activeProject.fileName}
+            </span>
+            <span className="font-mono text-[#64748b]">({formatTime(activeProject.duration)})</span>
+            {activeProject.detectedLanguage && (
+              <span className="ml-2 px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#0f172a] text-[11px] font-semibold">
+                {getLanguageLabel(activeProject.detectedLanguage)}
+              </span>
+            )}
+          </div>
+
+          {/* Title + Actions Header (Screenshot 6) */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-[#0f172a]">
+                {activeProject.config.mode === "shorts" ? "Shorts" : "Video"}
+              </h1>
+              <span className="text-2xl font-normal text-[#94a3b8] tabular-nums">
+                {activeProject.segs.length}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="h-9 px-3.5 rounded-xl bg-[#f3f4f6] hover:bg-[#e5e7eb] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Create shorts
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openInStudioEditor()}
+                className="h-9 px-3.5 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Open in Studio
+              </button>
+
+              <button
+                type="button"
+                disabled={!!batchWorking}
+                onClick={() => handleBatchAction("zip")}
+                className="h-9 px-3.5 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                {batchWorking === "zip" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderArchive className="w-3.5 h-3.5" />}
+                Download ZIP
+              </button>
+
+              <button
+                type="button"
+                disabled={!!batchWorking}
+                onClick={() => handleBatchAction("utubeflow")}
+                className="h-9 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                {batchWorking === "utubeflow" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarClock className="w-3.5 h-3.5" />}
+                Schedule · UTubeFlow
+              </button>
+            </div>
+          </div>
+
+          {/* Batch progress or UTubeFlow confirmation banner */}
+          {batchWorking && (
+            <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#0f172a]">
+                <span>{batchStatus}</span>
+                <span className="font-mono">{batchPct}%</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#e2e8f0] overflow-hidden">
+                <div
+                  className="h-full bg-[#0f172a] transition-all duration-300"
+                  style={{ width: `${Math.max(4, batchPct)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {utubeNote && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 flex items-center gap-2">
+              <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{utubeNote}</span>
+            </div>
+          )}
+
+          {/* Horizontal Clip Indicator Bar (Screenshot 6) */}
+          {activeProject.segs.length > 1 && (
+            <div className="grid gap-2 py-1" style={{ gridTemplateColumns: `repeat(${activeProject.segs.length}, minmax(0, 1fr))` }}>
+              {activeProject.segs.map((s, idx) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveSegIdx(idx);
+                    cardRefs.current[s.id]?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }}
+                  title={`#${idx + 1} ${s.title || ""} (${formatTime(s.end - s.start)})`}
+                  className={`h-1.5 rounded-full transition-colors ${
+                    activeSegIdx === idx ? "bg-[#0f172a]" : "bg-[#e2e8f0] hover:bg-[#94a3b8]"
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Vertical Line of Generated Shorts (Screenshot 6) */}
+          <div className="divide-y divide-[#f1f5f9]">
+            {activeProject.segs.map((seg, idx) => {
+              const rank = idx + 1;
+              const clipDur = Math.max(0.5, seg.end - seg.start);
+              const clipCues = activeProject.cues.filter(
+                (c) => c.end > seg.start + 0.05 && c.start < seg.end - 0.05,
+              );
+              const transcriptText = clipCues.map((c) => c.text.trim()).join(" ");
+              const isExportingThis = exportingClipId === seg.id;
+              const cachedExport = clipExports[seg.id];
+
+              return (
+                <div
+                  key={seg.id}
+                  ref={(el) => {
+                    cardRefs.current[seg.id] = el;
+                  }}
+                  onMouseEnter={() => setActiveSegIdx(idx)}
+                  className="py-8 first:pt-2 grid grid-cols-1 md:grid-cols-[265px_1fr] gap-6 lg:gap-10 items-start"
+                >
+                  {/* Left: 9:16 Live Preview + Direct Download & Post to YouTube */}
+                  <div className="w-full max-w-[265px] mx-auto md:mx-0 space-y-3">
+                    <ShortPreviewPlayer
+                      videoUrl={activeVideoUrl}
+                      langAudioUrl={langAudioUrl}
+                      videoWidth={activeProject.width}
+                      videoHeight={activeProject.height}
+                      seg={seg}
+                      partNo={rank}
+                      cues={activeProject.cues}
+                      captionStyle={{
+                        ...activeProject.config.captionStyle,
+                        enabled: activeProject.config.captionsEnabled,
+                      }}
+                      aspect={activeProject.config.aspect}
+                      reframe={activeProject.reframe}
+                      introTitle={activeProject.config.introTitle}
+                      favorite={seg.favorite}
+                      onToggleFavorite={() => toggleSegFavorite(seg.id)}
+                    />
+
+                    {/* Individual Download + Post to YouTube buttons */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isExportingThis}
+                        onClick={() => handleDownloadShort(seg, rank)}
+                        className="h-9 px-3 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        {isExportingThis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        {isExportingThis ? `${exportingClipPct}%` : cachedExport ? "Download" : "Download"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isExportingThis}
+                        onClick={() => handlePostShortToYouTube(seg, rank)}
+                        className="h-9 px-3 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        Post YouTube
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right: Title + Virality Score Analysis + Transcript (Screenshot 6) */}
+                  <div className="min-w-0 space-y-5">
+                    {/* Title */}
+                    <div className="flex items-start justify-between gap-3">
+                      {editingTitleId === seg.id ? (
+                        <input
+                          autoFocus
+                          value={seg.title ?? ""}
+                          onChange={(e) => updateSegTitle(seg.id, e.target.value)}
+                          onBlur={() => setEditingTitleId(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") setEditingTitleId(null);
+                          }}
+                          className="w-full font-display text-xl font-bold text-[#0f172a] border-b-2 border-[#0f172a] outline-none pb-1"
+                        />
+                      ) : (
+                        <div className="flex items-baseline gap-2 flex-wrap">
+                          <h2 className="font-display text-[20px] sm:text-[22px] font-bold text-[#0f172a] leading-snug">
+                            {seg.title?.trim() || `Short #${rank}`}{" "}
+                            <span className="font-normal text-[#64748b] tabular-nums">
+                              ({formatTime(clipDur)})
+                            </span>
+                          </h2>
+                          <button
+                            type="button"
+                            onClick={() => setEditingTitleId(seg.id)}
+                            className="text-[#94a3b8] hover:text-[#0f172a] p-1"
+                            aria-label="Edit short title"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Virality Score Card (Screenshot 6) */}
+                    <div className="rounded-2xl bg-[#f3f5f9] p-4 sm:p-5 space-y-2">
+                      <div className="text-[14px] font-bold text-[#0f172a]">
+                        #{rank} Virality score ({seg.viralScore ?? 80}/100)
+                      </div>
+                      <p className="text-[13.5px] leading-relaxed text-[#475569]">
+                        {seg.viralAnalysis || seg.viralReason || "Selected based on vocal energy, clear speech hook, and pacing."}
+                      </p>
+                      <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-mono text-[#64748b]">
+                        <span>
+                          {formatTime(seg.start)} → {formatTime(seg.end)}
+                        </span>
+                        {cachedExport && (
+                          <span className="text-emerald-700 font-sans font-semibold">
+                            · Rendered MP4 ({formatBytes(cachedExport.blob.size)})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Transcript Section (Screenshot 6) */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[14px] font-bold text-[#0f172a]">Transcript</h3>
+                        <div className="flex items-center gap-1.5">
+                          {transcriptText && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(transcriptText);
+                                setCopiedId(seg.id);
+                                setTimeout(() => setCopiedId(null), 1500);
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                            >
+                              {copiedId === seg.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                              {copiedId === seg.id ? "Copied" : "Copy"}
+                            </button>
+                          )}
+                          {clipCues.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                saveAs(
+                                  new Blob([exportSrt(clipCues)], { type: "text/plain;charset=utf-8" }),
+                                  `${safeSlug(activeProject.fileName)}_Short_${rank}.srt`,
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                            >
+                              <Upload className="w-3 h-3 rotate-180" /> .SRT
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openInStudioEditor(seg.id)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                          >
+                            <Scissors className="w-3 h-3" /> Edit in Studio
+                          </button>
+                        </div>
+                      </div>
+
+                      {transcriptText ? (
+                        <p className="text-[14px] leading-[1.7] text-[#334155]">
+                          {transcriptText}
+                        </p>
+                      ) : (
+                        <p className="text-[13px] text-[#94a3b8] italic">
+                          No spoken transcript detected in this segment.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CREATE SHORTS MODAL ==================== */}
+      {(stagedFile || activeFile) && (stagedMeta || activeProject) && (
+        <CreateShortsModal
+          open={modalOpen}
+          file={(stagedFile || activeFile)!}
+          duration={stagedMeta?.duration ?? activeProject?.duration ?? 0}
+          thumbnailUrl={stagedMeta?.thumbnailUrl ?? activeProject?.thumbnailDataUrl ?? ""}
+          tracks={stagedMeta?.tracks ?? activeProject?.tracks ?? []}
+          initialConfig={activeProject?.config}
+          onClose={() => setModalOpen(false)}
+          onGenerate={runGeneration}
+        />
+      )}
+
+      {/* ==================== PROCESSING OVERLAY ==================== */}
+      {generating && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Generating shorts"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white border border-[#e5e7eb] shadow-2xl p-6 sm:p-7 space-y-5 text-[#0f172a]">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-[#f1f5f9] flex items-center justify-center shrink-0">
+                <Loader2 className="w-5 h-5 animate-spin text-[#0f172a]" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-display text-base font-bold">Creating your shorts…</div>
+                <div className="text-xs text-[#64748b] truncate mt-0.5">{genStep || "Processing…"}</div>
+              </div>
+              <span className="font-mono text-lg font-bold tabular-nums">{genProgress}%</span>
+            </div>
+
+            <div className="w-full h-2 rounded-full bg-[#f1f5f9] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#0f172a] transition-all duration-300"
+                style={{ width: `${Math.max(4, genProgress)}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1 text-xs text-[#64748b]">
+              <span>Running privately in your browser</span>
+              <button
+                type="button"
+                onClick={() => {
+                  genCancelled.current = true;
+                  cancelTranscribe();
+                  setGenerating(false);
+                }}
+                className="px-3 py-1.5 rounded-lg border border-[#e5e7eb] text-[#374151] font-semibold hover:bg-[#f8fafc]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

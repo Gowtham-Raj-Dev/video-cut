@@ -1,12 +1,21 @@
 import { getFFmpegInstance } from "@/lib/ffmpeg-processor";
 import { SubtitleCue, SubtitleWord, newCueId, rechunkCues, syncWordsTiming } from "@/lib/subtitles";
 
-export type WhisperModelId = "Xenova/whisper-tiny" | "Xenova/whisper-tiny.en" | "Xenova/whisper-base";
+export type WhisperModelId =
+  | "Xenova/whisper-small"
+  | "Xenova/whisper-base"
+  | "Xenova/whisper-tiny"
+  | "Xenova/whisper-tiny.en";
+
+export interface TranscribeWindow {
+  startSec: number;
+  endSec: number;
+}
 
 export interface TranscribeOptions {
   file: File;
   audioTrack: number;
-  language: string; // "auto" | "english" | "tamil" | "hindi" | "telugu" | ...
+  language: string; // "auto" | "tamil" | "english" | "hindi" | "kannada" | "telugu" | ...
   task?: "transcribe" | "translate";
   modelId?: WhisperModelId;
   maxWordsPerLine?: number;
@@ -15,6 +24,10 @@ export interface TranscribeOptions {
   /** Optional range in source seconds (fast mode for a single part / clip). */
   startSec?: number;
   endSec?: number;
+  /** Optional pre-extracted 16kHz mono PCM samples to avoid re-decoding. */
+  audioSamples?: Float32Array;
+  /** Optional high-activity speech windows to transcribe on long videos. */
+  windows?: TranscribeWindow[];
   onStatus?: (status: string) => void;
   onProgress?: (percent: number) => void;
   onPartial?: (cues: SubtitleCue[]) => void;
@@ -23,22 +36,40 @@ export interface TranscribeOptions {
 export interface TranscribeOutput {
   cues: SubtitleCue[];
   audioSamples?: Float32Array;
+  detectedLanguage?: string;
   aborted?: boolean;
 }
 
+/** Prioritized languages: Auto -> Tamil (top priority) -> English -> Hindi -> Kannada -> Telugu -> Malayalam -> Global. */
 export const AI_LANGUAGES = [
-  { id: "auto", label: "Auto detect", whisper: "auto", iso: "" },
-  { id: "english", label: "English", whisper: "english", iso: "en" },
-  { id: "tamil", label: "Tamil (தமிழ்)", whisper: "tamil", iso: "ta" },
-  { id: "hindi", label: "Hindi (हिन्दी)", whisper: "hindi", iso: "hi" },
-  { id: "telugu", label: "Telugu (తెలుగు)", whisper: "telugu", iso: "te" },
-  { id: "malayalam", label: "Malayalam", whisper: "malayalam", iso: "ml" },
-  { id: "kannada", label: "Kannada", whisper: "kannada", iso: "kn" },
-  { id: "spanish", label: "Spanish", whisper: "spanish", iso: "es" },
-  { id: "french", label: "French", whisper: "french", iso: "fr" },
-  { id: "japanese", label: "Japanese", whisper: "japanese", iso: "ja" },
-  { id: "korean", label: "Korean", whisper: "korean", iso: "ko" },
-];
+  { id: "auto", label: "Auto (All Languages)", shortLabel: "Auto", whisper: "auto", iso: "" },
+  { id: "tamil", label: "Tamil (தமிழ்)", shortLabel: "Tamil", whisper: "tamil", iso: "ta" },
+  { id: "english", label: "English", shortLabel: "English", whisper: "english", iso: "en" },
+  { id: "hindi", label: "Hindi (हिन्दी)", shortLabel: "Hindi", whisper: "hindi", iso: "hi" },
+  { id: "kannada", label: "Kannada (ಕನ್ನಡ)", shortLabel: "Kannada", whisper: "kannada", iso: "kn" },
+  { id: "telugu", label: "Telugu (తెలుగు)", shortLabel: "Telugu", whisper: "telugu", iso: "te" },
+  { id: "malayalam", label: "Malayalam (മലയാളം)", shortLabel: "Malayalam", whisper: "malayalam", iso: "ml" },
+  { id: "marathi", label: "Marathi (मराठी)", shortLabel: "Marathi", whisper: "marathi", iso: "mr" },
+  { id: "bengali", label: "Bengali (বাংলা)", shortLabel: "Bengali", whisper: "bengali", iso: "bn" },
+  { id: "spanish", label: "Spanish (Español)", shortLabel: "Spanish", whisper: "spanish", iso: "es" },
+  { id: "french", label: "French (Français)", shortLabel: "French", whisper: "french", iso: "fr" },
+  { id: "german", label: "German (Deutsch)", shortLabel: "German", whisper: "german", iso: "de" },
+  { id: "japanese", label: "Japanese (日本語)", shortLabel: "Japanese", whisper: "japanese", iso: "ja" },
+  { id: "korean", label: "Korean (한국어)", shortLabel: "Korean", whisper: "korean", iso: "ko" },
+  { id: "arabic", label: "Arabic (العربية)", shortLabel: "Arabic", whisper: "arabic", iso: "ar" },
+] as const;
+
+export function getLanguageLabel(id?: string): string {
+  if (!id || id === "auto") return "Auto";
+  const found = AI_LANGUAGES.find((l) => l.id === id.toLowerCase() || l.iso === id.toLowerCase());
+  return found ? found.label : id;
+}
+
+export function pickDefaultWhisperModel(language: string): WhisperModelId {
+  if (language === "english") return "Xenova/whisper-tiny.en";
+  // Multilingual Base gives dramatically better Tamil / Hindi / Kannada / Telugu recognition than tiny while staying ~75MB.
+  return "Xenova/whisper-base";
+}
 
 function fmtClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -96,6 +127,66 @@ function encodeWavBlob(samples: Float32Array, sampleRate = 16000): Blob {
 }
 
 /**
+ * Scans 16kHz mono PCM samples for the top voice-active windows across a long video.
+ * Useful when generating Best Shorts from a 20–60 minute video locally so we don't waste minutes on silence/music.
+ */
+export function detectSpeechWindows(
+  samples: Float32Array,
+  durationSec: number,
+  windowCount: number,
+  targetLenSec: number,
+): TranscribeWindow[] {
+  if (!samples.length || durationSec <= targetLenSec * 1.5) {
+    return [{ startSec: 0, endSec: durationSec }];
+  }
+
+  const sampleRate = 16000;
+  const winSec = Math.max(20, Math.min(75, Math.round(targetLenSec * 1.25)));
+  const stepSec = Math.max(10, Math.floor(winSec * 0.6));
+  const candidates: Array<{ startSec: number; endSec: number; score: number }> = [];
+
+  for (let s = 0; s < durationSec - 8; s += stepSec) {
+    const e = Math.min(durationSec, s + winSec);
+    const i0 = Math.floor(s * sampleRate);
+    const i1 = Math.min(samples.length, Math.floor(e * sampleRate));
+    if (i1 - i0 < sampleRate * 4) continue;
+
+    // Compute speech-band variance (changes in 0.5s sub-frames indicate spoken dialogue rather than flat drone/music)
+    const subLen = Math.floor(sampleRate * 0.5);
+    const subRms: number[] = [];
+    for (let k = i0; k + subLen <= i1; k += subLen) {
+      let sum = 0;
+      for (let j = k; j < k + subLen; j += 8) {
+        const v = samples[j];
+        sum += v * v;
+      }
+      subRms.push(Math.sqrt(sum / (subLen / 8)));
+    }
+    if (!subRms.length) continue;
+
+    const mean = subRms.reduce((a, b) => a + b, 0) / subRms.length;
+    const activeFrames = subRms.filter((r) => r > 0.008).length / subRms.length;
+    let deltaSum = 0;
+    for (let idx = 1; idx < subRms.length; idx++) {
+      deltaSum += Math.abs(subRms[idx] - subRms[idx - 1]);
+    }
+    const cadence = deltaSum / Math.max(1, subRms.length - 1);
+    const score = activeFrames * 0.45 + Math.min(1, mean * 6) * 0.3 + Math.min(1, cadence * 12) * 0.25;
+    candidates.push({ startSec: s, endSec: e, score });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const picked: TranscribeWindow[] = [];
+  for (const c of candidates) {
+    const overlaps = picked.some((p) => Math.min(p.endSec, c.endSec) - Math.max(p.startSec, c.startSec) > 6);
+    if (!overlaps) picked.push({ startSec: c.startSec, endSec: c.endSec });
+    if (picked.length >= windowCount) break;
+  }
+
+  return picked.sort((a, b) => a.startSec - b.startSec);
+}
+
+/**
  * Extracts 16kHz mono PCM audio from any video file (optionally bounded to [startSec, endSec]).
  * Fast browser decode for standard MP4/WebM; FFmpeg WASM fallback for MKV, huge files, or multi-audio tracks.
  */
@@ -143,7 +234,7 @@ export async function extractMonoAudio16k(
     }
   }
 
-  onStatus?.("Extracting audio track…");
+  onStatus?.("Extracting selected audio track…");
   const ffmpeg = await getFFmpegInstance();
   const stamp = Date.now();
   const inName = `ai_in_${stamp}.${ext}`;
@@ -210,10 +301,11 @@ function runWorkerTranscribe(
   task: "transcribe" | "translate",
   baseOffsetSec: number,
   maxWords: number,
+  windows?: TranscribeWindow[],
   onStatus?: (s: string) => void,
   onProgress?: (p: number) => void,
   onPartial?: (cues: SubtitleCue[]) => void,
-): Promise<{ chunks: Array<{ text: string; timestamp: [number, number] }>; aborted: boolean }> {
+): Promise<{ chunks: Array<{ text: string; timestamp: [number, number] }>; aborted: boolean; detectedLanguage?: string }> {
   return new Promise((resolve, reject) => {
     if (!sharedWorker) {
       sharedWorker = new Worker(new URL("./ai-worker.ts", import.meta.url), { type: "module" });
@@ -239,10 +331,11 @@ function runWorkerTranscribe(
         if (typeof d.progress === "number") onProgress?.(d.progress);
       } else if (d?.type === "download") {
         onProgress?.(d.progress);
-        onStatus?.(`Downloading AI model (${d.progress}%)…`);
+        onStatus?.(`Downloading speech model (${d.progress}%)…`);
       } else if (d?.type === "partial") {
         onProgress?.(d.progress);
-        onStatus?.(`Reading speech ${fmtClock(d.processedSec)} / ${fmtClock(d.totalSec)}…`);
+        const langHint = d.detectedLanguage ? ` · ${getLanguageLabel(d.detectedLanguage)}` : "";
+        onStatus?.(`Understanding voice ${fmtClock(d.processedSec)} / ${fmtClock(d.totalSec)}${langHint}…`);
         if (Array.isArray(d.chunks) && d.chunks.length && onPartial) {
           onPartial(chunksToCues(d.chunks, "", audio.length / 16000, maxWords, baseOffsetSec));
         }
@@ -250,7 +343,7 @@ function runWorkerTranscribe(
         if (settled) return;
         settled = true;
         cleanup();
-        resolve({ chunks: d.chunks ?? [], aborted: !!d.aborted });
+        resolve({ chunks: d.chunks ?? [], aborted: !!d.aborted, detectedLanguage: d.detectedLanguage });
       } else if (d?.type === "error") {
         if (settled) return;
         settled = true;
@@ -271,7 +364,7 @@ function runWorkerTranscribe(
     w.addEventListener("message", onMsg);
     w.addEventListener("error", onErr);
     const copy = new Float32Array(audio);
-    w.postMessage({ type: "transcribe", audio: copy, modelId, language, task, baseOffsetSec }, [copy.buffer]);
+    w.postMessage({ type: "transcribe", audio: copy, modelId, language, task, baseOffsetSec, windows }, [copy.buffer]);
   });
 }
 
@@ -283,7 +376,7 @@ async function transcribeCloudApi(
   maxWords: number,
   baseOffsetSec: number,
   onStatus?: (s: string) => void,
-): Promise<SubtitleCue[]> {
+): Promise<{ cues: SubtitleCue[]; detectedLanguage?: string }> {
   onStatus?.(`Uploading compressed audio to ${provider === "groq" ? "Groq" : "OpenAI"} Whisper…`);
   const wavBlob = encodeWavBlob(audio, 16000);
   const endpoint =
@@ -314,12 +407,14 @@ async function transcribeCloudApi(
 
   const data = await res.json();
   const durationSec = audio.length / 16000;
+  const detectedLanguage = typeof data.language === "string" ? data.language.toLowerCase() : undefined;
+
   if (Array.isArray(data.words) && data.words.length) {
     const chunks = data.words.map((w: any) => ({
       text: String(w.word ?? ""),
       timestamp: [baseOffsetSec + Number(w.start ?? 0), baseOffsetSec + Number(w.end ?? 0)] as [number, number],
     }));
-    return chunksToCues(chunks, data.text ?? "", durationSec, maxWords, baseOffsetSec);
+    return { cues: chunksToCues(chunks, data.text ?? "", durationSec, maxWords, baseOffsetSec), detectedLanguage };
   }
   if (Array.isArray(data.segments) && data.segments.length) {
     const cues: SubtitleCue[] = data.segments
@@ -330,26 +425,27 @@ async function transcribeCloudApi(
         return { id: newCueId(), start, end, text, words: syncWordsTiming(text, start, end) };
       })
       .filter((c: SubtitleCue) => c.text);
-    return rechunkCues(cues, maxWords);
+    return { cues: rechunkCues(cues, maxWords), detectedLanguage };
   }
-  return chunksToCues(undefined, String(data.text ?? ""), durationSec, maxWords, baseOffsetSec);
+  return { cues: chunksToCues(undefined, String(data.text ?? ""), durationSec, maxWords, baseOffsetSec), detectedLanguage };
 }
 
 /** Main entry point: extracts audio and runs either streaming Local AI Whisper or Groq/OpenAI Whisper. */
 export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<TranscribeOutput> {
   const maxWords = opts.maxWordsPerLine ?? 3;
   const baseOffset = opts.startSec ?? 0;
-  const audio = await extractMonoAudio16k(opts.file, opts.audioTrack, opts.onStatus, opts.startSec, opts.endSec);
+  const audio =
+    opts.audioSamples ??
+    (await extractMonoAudio16k(opts.file, opts.audioTrack, opts.onStatus, opts.startSec, opts.endSec));
   if (!audio.length) throw new Error("No audio stream found in this video.");
 
   const durationSec = audio.length / 16000;
   if ((opts.provider === "groq" || opts.provider === "openai") && opts.apiKey?.trim()) {
-    const cues = await transcribeCloudApi(audio, opts.provider, opts.apiKey, opts.language, maxWords, baseOffset, opts.onStatus);
-    return { cues, audioSamples: audio };
+    const cloud = await transcribeCloudApi(audio, opts.provider, opts.apiKey, opts.language, maxWords, baseOffset, opts.onStatus);
+    return { cues: cloud.cues, audioSamples: audio, detectedLanguage: cloud.detectedLanguage };
   }
 
-  const modelId: WhisperModelId =
-    opts.modelId ?? (opts.language === "english" ? "Xenova/whisper-tiny.en" : "Xenova/whisper-tiny");
+  const modelId: WhisperModelId = opts.modelId ?? pickDefaultWhisperModel(opts.language);
 
   const res = await runWorkerTranscribe(
     audio,
@@ -358,10 +454,11 @@ export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<Tran
     opts.task ?? "transcribe",
     baseOffset,
     maxWords,
+    opts.windows,
     opts.onStatus,
     opts.onProgress,
     opts.onPartial,
   );
   const cues = chunksToCues(res.chunks, "", durationSec, maxWords, baseOffset);
-  return { cues, audioSamples: audio, aborted: res.aborted };
+  return { cues, audioSamples: audio, detectedLanguage: res.detectedLanguage, aborted: res.aborted };
 }
