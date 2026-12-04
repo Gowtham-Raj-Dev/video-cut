@@ -96,6 +96,58 @@ function normalizeSlice(samples: Float32Array, rms: number): Float32Array {
   return out;
 }
 
+const SCRIPT_PROMPTS: Record<string, string> = {
+  tamil: "வணக்கம், இது தமிழ் பேச்சு. தமிழ் எழுத்துகளில் மட்டும் தெளிவாக எழுதவும்.",
+  hindi: "नमस्ते, यह हिंदी बातचीत है। कृपया केवल हिंदी में लिखें।",
+  kannada: "ನಮಸ್ಕಾರ, ಇದು ಕನ್ನಡ ಮಾತು. ಕನ್ನಡದಲ್ಲಿ ಮಾತ್ರ ಬರೆಯಿರಿ.",
+  telugu: "నమస్కారం, ఇది తెలుగు సంభాషణ. తెలుగులో మాత్రమే రాయండి.",
+  malayalam: "നമസ്കാരം, ഇത് മലയാളം സംഭാഷണമാണ്.",
+  english: "Hello, this is clear English speech.",
+};
+
+const HALLUCINATIONS = [
+  "thanks for watching",
+  "thank you for watching",
+  "subscribe",
+  "amara.org",
+  "subtitles by",
+  "captioned by",
+];
+
+function filterByTargetLanguage(raw: string, language: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (!text || !language || language === "auto") return text;
+  const lower = text.toLowerCase();
+  if (HALLUCINATIONS.some((h) => lower === h || lower.includes(h))) return "";
+
+  const ranges: Record<string, RegExp> = {
+    tamil: /[\u0B80-\u0BFF]/,
+    hindi: /[\u0900-\u097F]/,
+    marathi: /[\u0900-\u097F]/,
+    kannada: /[\u0C80-\u0CFF]/,
+    telugu: /[\u0C00-\u0C7F]/,
+    malayalam: /[\u0D00-\u0D7F]/,
+    bengali: /[\u0980-\u09FF]/,
+    arabic: /[\u0600-\u06FF]/,
+    japanese: /[\u3040-\u30FF\u4E00-\u9FFF]/,
+    korean: /[\uAC00-\uD7AF]/,
+  };
+  const rx = ranges[language];
+  if (rx) {
+    const cleaned = text
+      .split(/\s+/)
+      .filter((tok) => rx.test(tok) || /^[a-zA-Z0-9.,!?'"-]+$/.test(tok))
+      .join(" ")
+      .trim();
+    return cleaned && rx.test(cleaned) ? cleaned : "";
+  }
+  if (language === "english") {
+    const ascii = text.replace(/[^\x20-\x7E]/g, "").replace(/\s+/g, " ").trim();
+    return /[a-zA-Z0-9]/.test(ascii) ? ascii : "";
+  }
+  return text;
+}
+
 /** Detects spoken language from returned Unicode script when auto-detecting. */
 function detectScriptLanguage(text: string): string | null {
   if (!text) return null;
@@ -195,7 +247,15 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
           opts.no_repeat_ngram_size = 3;
         }
         if (!isEnglishOnly) {
-          if (activeLang) opts.language = activeLang;
+          if (activeLang) {
+            opts.language = activeLang;
+            const promptText = SCRIPT_PROMPTS[activeLang];
+            if (promptText && typeof transcriber?.processor?.get_prompt_ids === "function") {
+              try {
+                opts.prompt_ids = transcriber.processor.get_prompt_ids(promptText);
+              } catch {}
+            }
+          }
           opts.task = msg.task;
         }
 
@@ -209,8 +269,10 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
               : [];
 
         let sliceText = "";
+        const strictLang = msg.language && msg.language !== "auto" ? msg.language : "";
         for (const ch of rawChunks) {
-          const text = String(ch.text ?? "").trim();
+          const rawText = String(ch.text ?? "").trim();
+          const text = strictLang ? filterByTargetLanguage(rawText, strictLang) : rawText;
           if (!text) continue;
           sliceText += ` ${text}`;
           const t0 = Math.max(0, Math.min(sliceDur - 0.1, Number(ch.timestamp?.[0] ?? 0)));

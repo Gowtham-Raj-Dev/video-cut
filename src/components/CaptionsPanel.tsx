@@ -216,8 +216,31 @@ export function CaptionsPanel({
               Automatically listens to your video&apos;s selected audio track and generates word-synced Klap captions.
             </p>
 
-            <label className="block space-y-1">
-              <span className="label">Spoken Language</span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="label">Spoken Language</span>
+                <span className="text-[10px] text-[color:var(--muted)]">
+                  {language === "auto" ? "Auto-detect" : `${AI_LANGUAGES.find((l) => l.id === language)?.shortLabel ?? language} only`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {AI_LANGUAGES.slice(0, 7).map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    data-active={language === l.id}
+                    onClick={() => {
+                      setLanguage(l.id);
+                      if (provider === "local") {
+                        setModelId(l.id === "english" ? "Xenova/whisper-tiny.en" : "Xenova/whisper-base");
+                      }
+                    }}
+                    className="option px-2 py-1 text-[11px] font-semibold text-[color:var(--fg)]"
+                  >
+                    {l.id === "auto" ? "Auto" : l.nativeLabel === l.shortLabel ? l.shortLabel : `${l.nativeLabel} ${l.shortLabel}`}
+                  </button>
+                ))}
+              </div>
               <select value={language} onChange={(e) => setLanguage(e.target.value)} className={inputCls}>
                 {AI_LANGUAGES.map((l) => (
                   <option key={l.id} value={l.id}>
@@ -225,7 +248,7 @@ export function CaptionsPanel({
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
 
             <div className="space-y-1.5">
               <span className="label">AI Engine</span>

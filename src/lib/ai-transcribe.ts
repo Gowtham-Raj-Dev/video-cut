@@ -42,22 +42,98 @@ export interface TranscribeOutput {
 
 /** Prioritized languages: Auto -> Tamil (top priority) -> English -> Hindi -> Kannada -> Telugu -> Malayalam -> Global. */
 export const AI_LANGUAGES = [
-  { id: "auto", label: "Auto (All Languages)", shortLabel: "Auto", whisper: "auto", iso: "" },
-  { id: "tamil", label: "Tamil (தமிழ்)", shortLabel: "Tamil", whisper: "tamil", iso: "ta" },
-  { id: "english", label: "English", shortLabel: "English", whisper: "english", iso: "en" },
-  { id: "hindi", label: "Hindi (हिन्दी)", shortLabel: "Hindi", whisper: "hindi", iso: "hi" },
-  { id: "kannada", label: "Kannada (ಕನ್ನಡ)", shortLabel: "Kannada", whisper: "kannada", iso: "kn" },
-  { id: "telugu", label: "Telugu (తెలుగు)", shortLabel: "Telugu", whisper: "telugu", iso: "te" },
-  { id: "malayalam", label: "Malayalam (മലയാളം)", shortLabel: "Malayalam", whisper: "malayalam", iso: "ml" },
-  { id: "marathi", label: "Marathi (मराठी)", shortLabel: "Marathi", whisper: "marathi", iso: "mr" },
-  { id: "bengali", label: "Bengali (বাংলা)", shortLabel: "Bengali", whisper: "bengali", iso: "bn" },
-  { id: "spanish", label: "Spanish (Español)", shortLabel: "Spanish", whisper: "spanish", iso: "es" },
-  { id: "french", label: "French (Français)", shortLabel: "French", whisper: "french", iso: "fr" },
-  { id: "german", label: "German (Deutsch)", shortLabel: "German", whisper: "german", iso: "de" },
-  { id: "japanese", label: "Japanese (日本語)", shortLabel: "Japanese", whisper: "japanese", iso: "ja" },
-  { id: "korean", label: "Korean (한국어)", shortLabel: "Korean", whisper: "korean", iso: "ko" },
-  { id: "arabic", label: "Arabic (العربية)", shortLabel: "Arabic", whisper: "arabic", iso: "ar" },
+  { id: "auto", label: "Auto", nativeLabel: "Auto", shortLabel: "Auto", whisper: "auto", iso: "" },
+  { id: "tamil", label: "Tamil (தமிழ்)", nativeLabel: "தமிழ்", shortLabel: "Tamil", whisper: "tamil", iso: "ta" },
+  { id: "english", label: "English", nativeLabel: "English", shortLabel: "English", whisper: "english", iso: "en" },
+  { id: "hindi", label: "Hindi (हिन्दी)", nativeLabel: "हिन्दी", shortLabel: "Hindi", whisper: "hindi", iso: "hi" },
+  { id: "kannada", label: "Kannada (ಕನ್ನಡ)", nativeLabel: "ಕನ್ನಡ", shortLabel: "Kannada", whisper: "kannada", iso: "kn" },
+  { id: "telugu", label: "Telugu (తెలుగు)", nativeLabel: "తెలుగు", shortLabel: "Telugu", whisper: "telugu", iso: "te" },
+  { id: "malayalam", label: "Malayalam (മലയാളം)", nativeLabel: "മലയാളം", shortLabel: "Malayalam", whisper: "malayalam", iso: "ml" },
+  { id: "marathi", label: "Marathi (मराठी)", nativeLabel: "मराठी", shortLabel: "Marathi", whisper: "marathi", iso: "mr" },
+  { id: "bengali", label: "Bengali (বাংলা)", nativeLabel: "বাংলা", shortLabel: "Bengali", whisper: "bengali", iso: "bn" },
+  { id: "spanish", label: "Spanish (Español)", nativeLabel: "Español", shortLabel: "Spanish", whisper: "spanish", iso: "es" },
+  { id: "french", label: "French (Français)", nativeLabel: "Français", shortLabel: "French", whisper: "french", iso: "fr" },
+  { id: "german", label: "German (Deutsch)", nativeLabel: "Deutsch", shortLabel: "German", whisper: "german", iso: "de" },
+  { id: "japanese", label: "Japanese (日本語)", nativeLabel: "日本語", shortLabel: "Japanese", whisper: "japanese", iso: "ja" },
+  { id: "korean", label: "Korean (한국어)", nativeLabel: "한국어", shortLabel: "Korean", whisper: "korean", iso: "ko" },
+  { id: "arabic", label: "Arabic (العربية)", nativeLabel: "العربية", shortLabel: "Arabic", whisper: "arabic", iso: "ar" },
 ] as const;
+
+export const LANGUAGE_SCRIPT_PROMPTS: Record<string, string> = {
+  tamil: "வணக்கம், இது தமிழ் பேச்சு. தமிழ் எழுத்துகளில் மட்டும் தெளிவாக எழுதவும்.",
+  hindi: "नमस्ते, यह हिंदी बातचीत है। कृपया केवल हिंदी में लिखें।",
+  kannada: "ನಮಸ್ಕಾರ, ಇದು ಕನ್ನಡ ಮಾತು. ಕನ್ನಡದಲ್ಲಿ ಮಾತ್ರ ಬರೆಯಿರಿ.",
+  telugu: "నమస్కారం, ఇది తెలుగు సంభాషణ. తెలుగులో మాత్రమే రాయండి.",
+  malayalam: "നമസ്കാരം, ഇത് മലയാളം സംഭാഷണമാണ്. മലയാളത്തിൽ മാത്രം എഴുതുക.",
+  marathi: "नमस्कार, ही मराठी बातचीत आहे.",
+  bengali: "নমস্কার, এটি বাংলা কথোপকথন।",
+  english: "Hello, this is clear English speech.",
+};
+
+const WHISPER_HALLUCINATIONS = [
+  "thanks for watching",
+  "thank you for watching",
+  "subscribe",
+  "amara.org",
+  "subtitles by",
+  "mbc",
+  "captioned by",
+];
+
+/**
+ * Enforces strict single-language script purity when a specific language is selected.
+ * Prevents Whisper from drifting into Malayalam/Hindi/Arabic hallucinations during Tamil speech.
+ */
+export function filterChunkByLanguage(raw: string, language: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (!text || !language || language === "auto") return text;
+
+  const lower = text.toLowerCase();
+  if (WHISPER_HALLUCINATIONS.some((h) => lower === h || lower.includes(h))) {
+    return "";
+  }
+
+  const scriptRanges: Record<string, RegExp> = {
+    tamil: /[\u0B80-\u0BFF]/,
+    hindi: /[\u0900-\u097F]/,
+    marathi: /[\u0900-\u097F]/,
+    kannada: /[\u0C80-\u0CFF]/,
+    telugu: /[\u0C00-\u0C7F]/,
+    malayalam: /[\u0D00-\u0D7F]/,
+    bengali: /[\u0980-\u09FF]/,
+    arabic: /[\u0600-\u06FF]/,
+    japanese: /[\u3040-\u30FF\u4E00-\u9FFF]/,
+    korean: /[\uAC00-\uD7AF]/,
+  };
+
+  const targetRegex = scriptRanges[language];
+  if (targetRegex) {
+    // Strip foreign non-target non-Latin scripts (e.g. accidental Devanagari/Malayalam tokens in Tamil mode)
+    const stripped = text
+      .split(/\s+/)
+      .filter((tok) => {
+        if (targetRegex.test(tok)) return true;
+        // Allow plain numbers or clear English loanwords (>=2 ASCII letters) only if the chunk itself has target script
+        return /^[a-zA-Z0-9.,!?'"-]+$/.test(tok);
+      })
+      .join(" ")
+      .trim();
+
+    if (!stripped) return "";
+    // If Tamil/Hindi/Kannada/Telugu was explicitly chosen, require target script characters in the chunk
+    if (!targetRegex.test(stripped)) {
+      return "";
+    }
+    return stripped;
+  }
+
+  if (language === "english") {
+    const cleaned = text.replace(/[^\x20-\x7E]/g, "").replace(/\s+/g, " ").trim();
+    return /[a-zA-Z0-9]/.test(cleaned) ? cleaned : "";
+  }
+
+  return text;
+}
 
 export function getLanguageLabel(id?: string): string {
   if (!id || id === "auto") return "Auto";
@@ -393,6 +469,8 @@ async function transcribeCloudApi(
 
   const langIso = AI_LANGUAGES.find((l) => l.id === language)?.iso;
   if (langIso) form.append("language", langIso);
+  const prompt = LANGUAGE_SCRIPT_PROMPTS[language];
+  if (prompt) form.append("prompt", prompt);
 
   const res = await fetch(endpoint, {
     method: "POST",
@@ -410,16 +488,18 @@ async function transcribeCloudApi(
   const detectedLanguage = typeof data.language === "string" ? data.language.toLowerCase() : undefined;
 
   if (Array.isArray(data.words) && data.words.length) {
-    const chunks = data.words.map((w: any) => ({
-      text: String(w.word ?? ""),
-      timestamp: [baseOffsetSec + Number(w.start ?? 0), baseOffsetSec + Number(w.end ?? 0)] as [number, number],
-    }));
+    const chunks = data.words
+      .map((w: any) => ({
+        text: filterChunkByLanguage(String(w.word ?? ""), language),
+        timestamp: [baseOffsetSec + Number(w.start ?? 0), baseOffsetSec + Number(w.end ?? 0)] as [number, number],
+      }))
+      .filter((c: { text: string }) => c.text);
     return { cues: chunksToCues(chunks, data.text ?? "", durationSec, maxWords, baseOffsetSec), detectedLanguage };
   }
   if (Array.isArray(data.segments) && data.segments.length) {
     const cues: SubtitleCue[] = data.segments
       .map((s: any) => {
-        const text = String(s.text ?? "").trim();
+        const text = filterChunkByLanguage(String(s.text ?? ""), language);
         const start = baseOffsetSec + Number(s.start ?? 0);
         const end = Math.max(start + 0.15, baseOffsetSec + Number(s.end ?? start + 1));
         return { id: newCueId(), start, end, text, words: syncWordsTiming(text, start, end) };

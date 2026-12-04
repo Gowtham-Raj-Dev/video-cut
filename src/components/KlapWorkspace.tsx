@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { saveAs } from "file-saver";
 import JSZip from "jszip";
 import {
@@ -16,14 +17,13 @@ import {
   FolderArchive,
   Languages,
   Loader2,
+  MoreVertical,
   Pencil,
   Plus,
   Scissors,
   Send,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import { CreateShortsModal } from "@/components/CreateShortsModal";
@@ -178,7 +178,17 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [langAudioUrl, setLangAudioUrl] = useState("");
   const [activeSegIdx, setActiveSegIdx] = useState(0);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [openMenuId]);
 
   // Per-clip export / batch export / UTubeFlow state
   const [clipExports, setClipExports] = useState<Record<string, { blob: Blob; name: string }>>({});
@@ -806,6 +816,14 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
     await saveProject(nextProj);
   };
 
+  const removeShortSeg = async (segId: string) => {
+    if (!activeProject || activeProject.segs.length <= 1) return;
+    const nextSegs = activeProject.segs.filter((s) => s.id !== segId);
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    await saveProject(nextProj);
+  };
+
   const openInStudioEditor = (focusSegId?: string) => {
     if (!activeProject || !activeFile) return;
     const edit = buildEditForSegs(activeProject, sortedSegs(activeProject.segs));
@@ -1134,15 +1152,6 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
               <button
                 type="button"
-                onClick={() => openInStudioEditor()}
-                className="h-9 px-3.5 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Open in Studio
-              </button>
-
-              <button
-                type="button"
                 disabled={!!batchWorking}
                 onClick={() => handleBatchAction("zip")}
                 className="h-9 px-3.5 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
@@ -1276,9 +1285,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                     </div>
                   </div>
 
-                  {/* Right: Title + Virality Score Analysis + Transcript (Screenshot 6) */}
+                  {/* Right: Title + 3-Dot Menu + Virality Score Analysis + Transcript */}
                   <div className="min-w-0 space-y-5">
-                    {/* Title */}
+                    {/* Title + 3-dot action menu */}
                     <div className="flex items-start justify-between gap-3">
                       {editingTitleId === seg.id ? (
                         <input
@@ -1292,26 +1301,106 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                           className="w-full font-display text-xl font-bold text-[#0f172a] border-b-2 border-[#0f172a] outline-none pb-1"
                         />
                       ) : (
-                        <div className="flex items-baseline gap-2 flex-wrap">
-                          <h2 className="font-display text-[20px] sm:text-[22px] font-bold text-[#0f172a] leading-snug">
-                            {seg.title?.trim() || `Short #${rank}`}{" "}
-                            <span className="font-normal text-[#64748b] tabular-nums">
-                              ({formatTime(clipDur)})
-                            </span>
-                          </h2>
-                          <button
-                            type="button"
-                            onClick={() => setEditingTitleId(seg.id)}
-                            className="text-[#94a3b8] hover:text-[#0f172a] p-1"
-                            aria-label="Edit short title"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <h2 className="font-display text-[20px] sm:text-[22px] font-bold text-[#0f172a] leading-snug">
+                          {seg.title?.trim() || `Short #${rank}`}{" "}
+                          <span className="font-normal text-[#64748b] tabular-nums">
+                            ({formatTime(clipDur)})
+                          </span>
+                        </h2>
                       )}
+
+                      {/* 3-Dot Menu per Short */}
+                      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setOpenMenuId((cur) => (cur === seg.id ? null : seg.id))}
+                          aria-label={`More actions for Short ${rank}`}
+                          className="w-9 h-9 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#475569] hover:text-[#0f172a] flex items-center justify-center transition-colors"
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+
+                        {openMenuId === seg.id && (
+                          <div className="absolute right-0 top-11 z-40 w-52 rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                openInStudioEditor(seg.id);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-semibold text-[#0f172a] hover:bg-[#f1f5f9] transition-colors"
+                            >
+                              <Scissors className="w-3.5 h-3.5 text-[#0f172a]" />
+                              Edit this Short
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setEditingTitleId(seg.id);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#374151] hover:bg-[#f8fafc] transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-[#64748b]" />
+                              Rename title
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                handleDownloadShort(seg, rank);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#374151] hover:bg-[#f8fafc] transition-colors"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[#64748b]" />
+                              Download MP4
+                            </button>
+                            {clipCues.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  saveAs(
+                                    new Blob([exportSrt(clipCues)], { type: "text/plain;charset=utf-8" }),
+                                    `${safeSlug(activeProject.fileName)}_Short_${rank}.srt`,
+                                  );
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#374151] hover:bg-[#f8fafc] transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5 text-[#64748b]" />
+                                Download .SRT
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                handlePostShortToYouTube(seg, rank);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#374151] hover:bg-[#f8fafc] transition-colors"
+                            >
+                              <Send className="w-3.5 h-3.5 text-[#64748b]" />
+                              Post to YouTube
+                            </button>
+                            {activeProject.segs.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  removeShortSeg(seg.id);
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Remove Short
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Virality Score Card (Screenshot 6) */}
+                    {/* Virality Score Card */}
                     <div className="rounded-2xl bg-[#f3f5f9] p-4 sm:p-5 space-y-2">
                       <div className="text-[14px] font-bold text-[#0f172a]">
                         #{rank} Virality score ({seg.viralScore ?? 80}/100)
@@ -1331,47 +1420,24 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                       </div>
                     </div>
 
-                    {/* Transcript Section (Screenshot 6) */}
+                    {/* Transcript Section */}
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-[14px] font-bold text-[#0f172a]">Transcript</h3>
-                        <div className="flex items-center gap-1.5">
-                          {transcriptText && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(transcriptText);
-                                setCopiedId(seg.id);
-                                setTimeout(() => setCopiedId(null), 1500);
-                              }}
-                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
-                            >
-                              {copiedId === seg.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                              {copiedId === seg.id ? "Copied" : "Copy"}
-                            </button>
-                          )}
-                          {clipCues.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                saveAs(
-                                  new Blob([exportSrt(clipCues)], { type: "text/plain;charset=utf-8" }),
-                                  `${safeSlug(activeProject.fileName)}_Short_${rank}.srt`,
-                                )
-                              }
-                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
-                            >
-                              <Upload className="w-3 h-3 rotate-180" /> .SRT
-                            </button>
-                          )}
+                        {transcriptText && (
                           <button
                             type="button"
-                            onClick={() => openInStudioEditor(seg.id)}
+                            onClick={() => {
+                              navigator.clipboard?.writeText(transcriptText);
+                              setCopiedId(seg.id);
+                              setTimeout(() => setCopiedId(null), 1500);
+                            }}
                             className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
                           >
-                            <Scissors className="w-3 h-3" /> Edit in Studio
+                            {copiedId === seg.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                            {copiedId === seg.id ? "Copied" : "Copy"}
                           </button>
-                        </div>
+                        )}
                       </div>
 
                       {transcriptText ? (
@@ -1407,49 +1473,52 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       )}
 
       {/* ==================== PROCESSING OVERLAY ==================== */}
-      {generating && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Generating shorts"
-        >
-          <div className="w-full max-w-md rounded-3xl bg-white border border-[#e5e7eb] shadow-2xl p-6 sm:p-7 space-y-5 text-[#0f172a]">
-            <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#f1f5f9] flex items-center justify-center shrink-0">
-                <Loader2 className="w-5 h-5 animate-spin text-[#0f172a]" />
+      {generating &&
+        mounted &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[98] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Generating shorts"
+          >
+            <div className="w-full max-w-md rounded-3xl bg-white border border-[#e5e7eb] shadow-2xl p-6 sm:p-7 space-y-5 text-[#0f172a]">
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-[#f1f5f9] flex items-center justify-center shrink-0">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#0f172a]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-display text-base font-bold">Creating your shorts…</div>
+                  <div className="text-xs text-[#64748b] truncate mt-0.5">{genStep || "Processing…"}</div>
+                </div>
+                <span className="font-mono text-lg font-bold tabular-nums">{genProgress}%</span>
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-display text-base font-bold">Creating your shorts…</div>
-                <div className="text-xs text-[#64748b] truncate mt-0.5">{genStep || "Processing…"}</div>
+
+              <div className="w-full h-2 rounded-full bg-[#f1f5f9] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#0f172a] transition-all duration-300"
+                  style={{ width: `${Math.max(4, genProgress)}%` }}
+                />
               </div>
-              <span className="font-mono text-lg font-bold tabular-nums">{genProgress}%</span>
-            </div>
 
-            <div className="w-full h-2 rounded-full bg-[#f1f5f9] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#0f172a] transition-all duration-300"
-                style={{ width: `${Math.max(4, genProgress)}%` }}
-              />
+              <div className="flex items-center justify-between pt-1 text-xs text-[#64748b]">
+                <span>Running privately in your browser</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    genCancelled.current = true;
+                    cancelTranscribe();
+                    setGenerating(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#e5e7eb] text-[#374151] font-semibold hover:bg-[#f8fafc]"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
-
-            <div className="flex items-center justify-between pt-1 text-xs text-[#64748b]">
-              <span>Running privately in your browser</span>
-              <button
-                type="button"
-                onClick={() => {
-                  genCancelled.current = true;
-                  cancelTranscribe();
-                  setGenerating(false);
-                }}
-                className="px-3 py-1.5 rounded-lg border border-[#e5e7eb] text-[#374151] font-semibold hover:bg-[#f8fafc]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

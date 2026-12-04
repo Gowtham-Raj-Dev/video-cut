@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Scissors } from "lucide-react";
+import { Scissors, Sparkles } from "lucide-react";
 import { SITE, NAV_LINKS } from "@/lib/site";
 
 export function Header() {
@@ -51,8 +51,9 @@ export function Header() {
 
         {/* Actions */}
         <div className="flex items-center gap-2">
-          <a href="/cutter/" className="inline-flex btn btn-primary h-9 px-4 text-[13px]">
-            Open Studio
+          <a href="/cutter/" className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold transition-colors">
+            <Sparkles className="w-3.5 h-3.5" />
+            Generate
           </a>
         </div>
       </div>

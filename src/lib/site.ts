@@ -25,7 +25,7 @@ export const OG_IMAGE = {
 } as const;
 
 export const NAV_LINKS = [
-  { label: "Studio", href: "/cutter/" },
+  { label: "Generate", href: "/cutter/" },
   { label: "Shorts Cutter", href: "/video-shorts-cutter/" },
   { label: "UTubeFlow", href: "/#utubeflow" },
   { label: "Features", href: "/#features" },

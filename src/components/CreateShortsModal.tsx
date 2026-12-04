@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AudioLines,
   Captions as CaptionsIcon,
@@ -14,9 +15,11 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Type,
   X,
   Zap,
 } from "lucide-react";
+import { CustomSelect } from "@/components/CustomSelect";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
 import { estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
@@ -33,7 +36,9 @@ import {
   saveCustomTemplate,
 } from "@/lib/project-store";
 import {
+  CAPTION_FONTS,
   CAPTION_PRESETS,
+  CaptionFontId,
   CaptionPresetMeta,
   CaptionStyle,
   defaultCaptionStyle,
@@ -57,23 +62,23 @@ const MODE_META: Record<
 > = {
   shorts: {
     label: "Shorts",
-    title: "Create shorts",
-    subtitle: "Turn your video into viral shorts",
-    previewHint: "Extract high-scoring Shorts with AI reframing & captions",
+    title: "Create Shorts",
+    subtitle: "Extract viral clips or continuous parts with smart reframing",
+    previewHint: "Cuts vertical Shorts with voice captions & speaker centering",
     icon: Layers,
   },
   captions: {
     label: "Captions",
-    title: "Add captions",
-    subtitle: "Auto-read voice into animated word captions",
-    previewHint: "Keep full video & burn Klap-style animated subtitles",
+    title: "Auto Captions",
+    subtitle: "Add animated word-by-word captions to your full video",
+    previewHint: "Keeps full timeline and burns animated subtitles",
     icon: CaptionsIcon,
   },
   reframe: {
     label: "Reframe",
-    title: "Reframe video",
-    subtitle: "Adapt your video to any aspect ratio",
-    previewHint: "Smart speaker tracking for 9:16, 1:1, 4:5 or 16:9",
+    title: "Smart Reframe",
+    subtitle: "Adapt any landscape video to 9:16, 1:1, or 4:5",
+    previewHint: "Tracks speaker position and adapts frame size",
     icon: Scan,
   },
 };
@@ -81,17 +86,19 @@ const MODE_META: Record<
 function CaptionStyleCard({
   preset,
   active,
+  fontOverride,
   onClick,
 }: {
   preset: CaptionPresetMeta;
   active: boolean;
+  fontOverride?: CaptionFontId;
   onClick: () => void;
 }) {
   const { patch } = preset;
   const isPill = patch.animation === "pill";
   const isLightCard = patch.preset === "cyan-pill";
   const isDarkPill = patch.preset === "dark-pill";
-  const fontFamily = resolveCaptionFontFamily(patch.font);
+  const fontFamily = resolveCaptionFontFamily(active && fontOverride ? fontOverride : patch.font);
 
   return (
     <button
@@ -99,19 +106,16 @@ function CaptionStyleCard({
       onClick={onClick}
       className={`group relative h-[64px] rounded-xl px-2 py-1.5 flex flex-col items-center justify-center text-center transition-all overflow-hidden ${
         active
-          ? "bg-[#eff6ff] border-2 border-[#3b82f6] shadow-[0_0_0_2px_rgba(59,130,246,0.12)]"
-          : "bg-[#eceff4] border border-transparent hover:border-[#cbd5e1] hover:bg-[#e5e9f0]"
+          ? "bg-[#eff6ff] border-2 border-[#2563eb] shadow-[0_0_0_2px_rgba(37,99,235,0.12)]"
+          : "bg-[#edf0f5] border border-transparent hover:border-[#cbd5e1] hover:bg-[#e5e9f0]"
       }`}
       title={`${preset.label} — ${preset.hint}`}
     >
-      {preset.badge && (
-        <span className="text-[10px] leading-none mb-0.5 select-none">{preset.badge}</span>
-      )}
+      {preset.badge && <span className="text-[10px] leading-none mb-0.5 select-none">{preset.badge}</span>}
       {isLightCard ? (
         <div className="rounded-md bg-white px-2 py-1 shadow-sm leading-[1.12]">
           <div className="text-[9px] font-extrabold text-[#0f172a]" style={{ fontFamily }}>
-            The quick{" "}
-            <span className="border-b-2 border-[#0284c7] text-[#0f172a]">brown</span>
+            The quick <span className="border-b-2 border-[#0284c7] text-[#0f172a]">brown</span>
           </div>
           <div className="text-[8.5px] font-semibold text-[#64748b]" style={{ fontFamily }}>
             fox jumps over
@@ -120,8 +124,7 @@ function CaptionStyleCard({
       ) : isDarkPill ? (
         <div className="rounded-md bg-[#09090b] px-2 py-1 shadow-sm leading-[1.12]">
           <div className="text-[9px] font-bold text-white" style={{ fontFamily }}>
-            The quick{" "}
-            <span className="border-b-2 border-[#38bdf8] text-white">brown</span>
+            The quick <span className="border-b-2 border-[#38bdf8] text-white">brown</span>
           </div>
           <div className="text-[8.5px] font-medium text-[#94a3b8]" style={{ fontFamily }}>
             fox jumps over
@@ -170,6 +173,9 @@ export function CreateShortsModal({
   onClose,
   onGenerate,
 }: CreateShortsModalProps) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   const [mode, setMode] = useState<KlapMode>(initialConfig?.mode ?? "shorts");
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [hoveredMode, setHoveredMode] = useState<KlapMode | null>(null);
@@ -212,7 +218,6 @@ export function CreateShortsModal({
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [autoPostMenuOpen, setAutoPostMenuOpen] = useState(false);
-  const optionsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setCustomTemplates(loadCustomTemplates());
@@ -258,7 +263,7 @@ export function CreateShortsModal({
   }, [pageIdx]);
   const totalPages = Math.max(1, Math.ceil(CAPTION_PRESETS.length / 9));
 
-  if (!open) return null;
+  if (!open || !mounted) return null;
 
   const currentModeMeta = MODE_META[mode];
   const previewModeMeta = MODE_META[hoveredMode ?? mode];
@@ -286,9 +291,9 @@ export function CreateShortsModal({
     });
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-3 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-4 sm:p-6 overflow-y-auto animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="Create shorts"
@@ -296,18 +301,23 @@ export function CreateShortsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full max-w-[445px] rounded-[26px] bg-white border border-[#e5e7eb] shadow-[0_24px_64px_-16px_rgba(15,23,42,0.22)] p-5 sm:p-6 text-[#111827] animate-scale-in">
-        {/* Close button */}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="absolute right-4 top-4 w-8 h-8 rounded-full flex items-center justify-center text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827] transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
+      <div className="relative my-auto w-full max-w-[475px] rounded-[26px] bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] p-5 sm:p-6 text-[#111827] animate-scale-in">
+        {/* Top bar: VideoCut badge + Close */}
+        <div className="flex items-center justify-between mb-1">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[11px] font-semibold text-[#475569]">
+            <Sparkles className="w-3 h-3 text-[#0f172a]" /> VideoCut AI
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6b7280] hover:bg-[#f3f4f6] hover:text-[#111827] transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
-        {/* Top Mode Switcher ("Create shorts v") */}
+        {/* Mode Switcher */}
         <div className="relative flex flex-col items-center text-center">
           <button
             type="button"
@@ -317,11 +327,11 @@ export function CreateShortsModal({
             <span>{currentModeMeta.title}</span>
             <ChevronDown className="w-4 h-4 text-[#64748b] mt-0.5" />
           </button>
-          <p className="mt-1 text-[13px] text-[#64748b]">{currentModeMeta.subtitle}</p>
+          <p className="mt-0.5 text-[12.5px] text-[#64748b] max-w-xs">{currentModeMeta.subtitle}</p>
 
           {modeMenuOpen && (
-            <div className="absolute top-9 z-30 flex items-start gap-2.5">
-              <div className="w-[180px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.18)] p-1.5 text-left">
+            <div className="absolute top-9 z-40 flex items-start gap-2.5">
+              <div className="w-[180px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
                 {(["shorts", "captions", "reframe"] as KlapMode[]).map((k) => {
                   const m = MODE_META[k];
                   const Icon = m.icon;
@@ -337,7 +347,7 @@ export function CreateShortsModal({
                         setModeMenuOpen(false);
                       }}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors ${
-                        active ? "bg-[#f3f4f6] text-[#0f172a]" : "text-[#374151] hover:bg-[#f9fafb]"
+                        active ? "bg-[#f1f5f9] text-[#0f172a]" : "text-[#374151] hover:bg-[#f8fafc]"
                       }`}
                     >
                       <Icon className="w-4 h-4 text-[#4b5563] shrink-0" />
@@ -348,13 +358,13 @@ export function CreateShortsModal({
                 })}
               </div>
 
-              <div className="hidden sm:block w-[210px] rounded-2xl bg-[#0f172a] text-white p-3 shadow-xl text-left">
+              <div className="hidden sm:block w-[205px] rounded-2xl bg-[#0f172a] text-white p-3 shadow-xl text-left">
                 <div className="rounded-xl bg-white/10 border border-white/10 p-2.5 mb-2 flex items-center justify-center gap-3">
-                  <div className="w-16 h-10 rounded bg-white/15 flex items-center justify-center text-[9px] font-mono text-white/70">
+                  <div className="w-14 h-9 rounded bg-white/15 flex items-center justify-center text-[9px] font-mono text-white/70">
                     16:9
                   </div>
                   <span className="text-xs text-white/50">→</span>
-                  <div className="w-7 h-11 rounded bg-white/25 border border-white/30 flex items-center justify-center text-[8px] font-mono font-bold">
+                  <div className="w-6 h-10 rounded bg-white/25 border border-white/30 flex items-center justify-center text-[8px] font-mono font-bold">
                     {aspect}
                   </div>
                 </div>
@@ -382,57 +392,87 @@ export function CreateShortsModal({
             </span>
           </div>
 
-          {/* Source Language + Multi-audio track + Voice Engine */}
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[12.5px]">
-            <label className="inline-flex items-center gap-1.5 text-[#64748b]">
-              <span>Source language:</span>
-              <select
-                value={sourceLanguage}
-                onChange={(e) => handleLanguageChange(e.target.value)}
-                className="font-semibold text-[#0f172a] bg-transparent border-0 outline-none cursor-pointer pr-1 hover:underline"
-              >
-                {AI_LANGUAGES.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {/* Separate Language Line + Multi-Audio Track */}
+          <div className="mt-3 w-full space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[11.5px] font-semibold text-[#475569]">Voice language</span>
+              <span className="text-[11px] font-medium text-[#64748b]">
+                {sourceLanguage === "auto"
+                  ? "Auto-detects any language"
+                  : `${AI_LANGUAGES.find((l) => l.id === sourceLanguage)?.shortLabel ?? sourceLanguage} only (strict)`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {AI_LANGUAGES.slice(0, 7).map((l) => {
+                const active = sourceLanguage === l.id;
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => handleLanguageChange(l.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold whitespace-nowrap border transition-all ${
+                      active
+                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1] hover:bg-[#f1f5f9]"
+                    }`}
+                  >
+                    {l.id === "auto" ? "Auto" : l.nativeLabel === l.shortLabel ? l.shortLabel : `${l.nativeLabel} · ${l.shortLabel}`}
+                  </button>
+                );
+              })}
+
+              <CustomSelect
+                variant="inline"
+                align="right"
+                menuWidthClass="w-52"
+                ariaLabel="More languages"
+                placeholder="More"
+                value={AI_LANGUAGES.slice(7).some((l) => l.id === sourceLanguage) ? sourceLanguage : ""}
+                onChange={handleLanguageChange}
+                options={AI_LANGUAGES.slice(7).map((l) => ({
+                  value: l.id,
+                  label: l.label,
+                }))}
+              />
+            </div>
 
             {tracks.length > 1 && (
-              <label className="inline-flex items-center gap-1 text-[#64748b] pl-2 border-l border-[#e5e7eb]">
-                <AudioLines className="w-3.5 h-3.5 text-[#0f172a]" />
-                <select
-                  value={audioTrack}
-                  onChange={(e) => setAudioTrack(Number(e.target.value))}
-                  className="font-semibold text-[#0f172a] bg-transparent border-0 outline-none cursor-pointer max-w-[125px] truncate"
-                  aria-label="Audio track"
-                >
-                  {tracks.map((t) => (
-                    <option key={t.index} value={t.index}>
-                      {t.languageName} (Track {t.index + 1})
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="flex items-center justify-center gap-1.5 pt-0.5 text-[12px]">
+                <AudioLines className="w-3.5 h-3.5 text-[#475569]" />
+                <span className="text-[#64748b]">Audio track:</span>
+                <CustomSelect
+                  variant="inline"
+                  align="right"
+                  menuWidthClass="w-52"
+                  ariaLabel="Audio track"
+                  value={String(audioTrack)}
+                  onChange={(v) => setAudioTrack(Number(v))}
+                  options={tracks.map((t) => ({
+                    value: String(t.index),
+                    label: `${t.languageName} (Track ${t.index + 1})`,
+                    hint: t.title,
+                  }))}
+                />
+              </div>
             )}
           </div>
 
-          {/* Subtle Voice Engine selector for Tamil / Indic accuracy */}
+          {/* Voice Engine selector */}
           <div className="mt-1.5 flex items-center justify-center">
             <button
               type="button"
               onClick={() => setEngineMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1 text-[11px] text-[#64748b] hover:text-[#0f172a] px-2 py-0.5 rounded-full hover:bg-[#f3f4f6] transition-colors"
+              className="inline-flex items-center gap-1 text-[11px] text-[#64748b] hover:text-[#0f172a] px-2.5 py-0.5 rounded-full hover:bg-[#f3f4f6] transition-colors"
             >
               <span>
-                Voice AI:{" "}
+                Voice engine:{" "}
                 <strong className="font-medium text-[#374151]">
                   {provider === "local"
                     ? modelId === "Xenova/whisper-small"
                       ? "Small (Best Tamil)"
                       : modelId === "Xenova/whisper-base"
-                        ? "Base (Tamil/Multi)"
+                        ? "Base (Tamil & Multi)"
                         : "Tiny (Fast)"
                     : provider === "groq"
                       ? "Groq Whisper v3"
@@ -449,7 +489,7 @@ export function CreateShortsModal({
                 {(
                   [
                     ["local", "Browser AI (Free)"],
-                    ["groq", "Groq API (Ultra Fast)"],
+                    ["groq", "Groq API (Fast)"],
                     ["openai", "OpenAI API"],
                   ] as const
                 ).map(([id, lbl]) => (
@@ -459,8 +499,8 @@ export function CreateShortsModal({
                     onClick={() => setProvider(id)}
                     className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
                       provider === id
-                        ? "bg-[#111827] text-white border-[#111827]"
-                        : "bg-white text-[#374151] border-[#e5e7eb] hover:bg-[#f3f4f6]"
+                        ? "bg-[#0f172a] text-white border-[#0f172a]"
+                        : "bg-white text-[#374151] border-[#e5e7eb] hover:bg-[#f1f5f9]"
                     }`}
                   >
                     {lbl}
@@ -468,16 +508,20 @@ export function CreateShortsModal({
                 ))}
               </div>
               {provider === "local" ? (
-                <select
+                <CustomSelect
+                  variant="full"
+                  align="left"
+                  menuWidthClass="w-full"
+                  ariaLabel="Local speech model"
                   value={modelId}
-                  onChange={(e) => setModelId(e.target.value as WhisperModelId)}
-                  className="w-full rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[11.5px] text-[#0f172a] outline-none"
-                >
-                  <option value="Xenova/whisper-base">Multilingual Base (~75MB · Good Tamil, Hindi, Telugu, Kannada)</option>
-                  <option value="Xenova/whisper-small">Multilingual Small (~240MB · Best Tamil & Indic accuracy)</option>
-                  <option value="Xenova/whisper-tiny">Multilingual Tiny (~40MB · Fastest)</option>
-                  <option value="Xenova/whisper-tiny.en">English Only Tiny (~40MB)</option>
-                </select>
+                  onChange={(v) => setModelId(v as WhisperModelId)}
+                  options={[
+                    { value: "Xenova/whisper-base", label: "Multilingual Base (~75MB)", hint: "Good for Tamil, Hindi, Telugu & Kannada" },
+                    { value: "Xenova/whisper-small", label: "Multilingual Small (~240MB)", hint: "Highest Tamil & Indic voice accuracy" },
+                    { value: "Xenova/whisper-tiny", label: "Multilingual Tiny (~40MB)", hint: "Fastest on-device scan" },
+                    { value: "Xenova/whisper-tiny.en", label: "English Only Tiny (~40MB)", hint: "Crisp English speech" },
+                  ]}
+                />
               ) : (
                 <div className="flex items-center gap-1.5">
                   <KeyRound className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
@@ -492,7 +536,7 @@ export function CreateShortsModal({
                       } catch {}
                     }}
                     placeholder={provider === "groq" ? "Paste Groq API key (gsk_...)" : "Paste OpenAI key (sk-...)"}
-                    className="w-full rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[11.5px] text-[#0f172a] outline-none"
+                    className="w-full rounded-xl border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[11.5px] text-[#0f172a] outline-none"
                   />
                 </div>
               )}
@@ -500,10 +544,10 @@ export function CreateShortsModal({
           )}
         </div>
 
-        {/* Caption Styles Picker Box (Screenshots 2 & 4) */}
+        {/* Caption Styles + Font Picker */}
         {mode !== "reframe" && (
-          <div className="mt-4 rounded-2xl bg-[#f4f6f9] border border-[#eef0f4] p-3">
-            <div className="flex items-center justify-between mb-2.5">
+          <div className="mt-4 rounded-2xl bg-[#f4f6f9] border border-[#e5e7eb] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -528,6 +572,7 @@ export function CreateShortsModal({
                   My templates
                 </button>
               </div>
+
               {templateTab === "quick" && (
                 <div className="flex items-center gap-1">
                   <button
@@ -553,16 +598,40 @@ export function CreateShortsModal({
             </div>
 
             {templateTab === "quick" ? (
-              <div className="grid grid-cols-3 gap-2">
-                {pagePresets.map((p) => (
-                  <CaptionStyleCard
-                    key={p.id}
-                    preset={p}
-                    active={captionStyle.preset === p.id}
-                    onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  {pagePresets.map((p) => (
+                    <CaptionStyleCard
+                      key={p.id}
+                      preset={p}
+                      active={captionStyle.preset === p.id}
+                      fontOverride={captionStyle.font}
+                      onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
+                    />
+                  ))}
+                </div>
+
+                {/* Caption Font Picker (14 viral fonts) */}
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#e2e8f0]">
+                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
+                    <Type className="w-3.5 h-3.5" /> Caption font
+                  </span>
+                  <CustomSelect
+                    variant="inline"
+                    align="right"
+                    menuWidthClass="w-56"
+                    ariaLabel="Caption font"
+                    value={captionStyle.font}
+                    onChange={(v) => setCaptionStyle((prev) => ({ ...prev, font: v as CaptionFontId }))}
+                    options={CAPTION_FONTS.map((f) => ({
+                      value: f.id,
+                      label: f.label,
+                      hint: f.tag,
+                      fontFamily: resolveCaptionFontFamily(f.id),
+                    }))}
                   />
-                ))}
-              </div>
+                </div>
+              </>
             ) : (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -597,7 +666,7 @@ export function CreateShortsModal({
                         className={`flex items-center justify-between gap-1 rounded-xl border px-2.5 py-2 bg-white ${
                           captionStyle.preset === tpl.style.preset &&
                           captionStyle.highlightColor === tpl.style.highlightColor
-                            ? "border-[#3b82f6]"
+                            ? "border-[#2563eb]"
                             : "border-[#e5e7eb]"
                         }`}
                       >
@@ -625,16 +694,16 @@ export function CreateShortsModal({
           </div>
         )}
 
-        {/* Bottom Action Row + Sliders Options Popover (Screenshot 3) */}
+        {/* Bottom Bar + Custom Options Popover */}
         <div className="mt-5 relative flex items-center justify-between gap-2">
-          {/* Auto post: Off v */}
+          {/* Auto post custom dropdown */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setAutoPostMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#374151] hover:text-[#0f172a] px-2 py-1.5 rounded-lg hover:bg-[#f3f4f6] transition-colors"
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#374151] hover:text-[#0f172a] px-2.5 py-1.5 rounded-xl hover:bg-[#f3f4f6] transition-colors"
             >
-              <Zap className="w-3.5 h-3.5 text-[#111827]" />
+              <Zap className="w-3.5 h-3.5 text-[#0f172a]" />
               <span>
                 Auto post:{" "}
                 <span className="text-[#64748b] font-normal">
@@ -649,7 +718,7 @@ export function CreateShortsModal({
             </button>
 
             {autoPostMenuOpen && (
-              <div className="absolute bottom-10 left-0 z-30 w-52 rounded-xl bg-white border border-[#e5e7eb] shadow-xl p-1 text-left">
+              <div className="absolute bottom-11 left-0 z-40 w-52 rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
                 {(
                   [
                     ["off", "Off (Review first)"],
@@ -664,8 +733,8 @@ export function CreateShortsModal({
                       setAutoPost(k);
                       setAutoPostMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[12px] font-medium ${
-                      autoPost === k ? "bg-[#f3f4f6] text-[#0f172a]" : "text-[#4b5563] hover:bg-[#f9fafb]"
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[12px] font-medium ${
+                      autoPost === k ? "bg-[#f1f5f9] text-[#0f172a]" : "text-[#4b5563] hover:bg-[#f8fafc]"
                     }`}
                   >
                     <span>{lbl}</span>
@@ -677,8 +746,8 @@ export function CreateShortsModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Options Popover Button */}
-            <div ref={optionsRef} className="relative">
+            {/* Options Popover */}
+            <div className="relative">
               <button
                 type="button"
                 onClick={() => setOptionsOpen((v) => !v)}
@@ -693,7 +762,7 @@ export function CreateShortsModal({
               </button>
 
               {optionsOpen && (
-                <div className="absolute bottom-12 right-0 sm:right-auto sm:-left-44 z-40 w-[308px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.22)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
+                <div className="absolute bottom-12 right-0 sm:right-auto sm:-left-48 z-40 w-[320px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.25)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
                   {mode === "shorts" && (
                     <div className="flex items-center justify-between gap-2 pt-0">
                       <div>
@@ -702,14 +771,16 @@ export function CreateShortsModal({
                           {moments === "best" ? "Auto highlights" : "Cut continuously"}
                         </div>
                       </div>
-                      <select
+                      <CustomSelect
+                        ariaLabel="Moments"
+                        menuWidthClass="w-48"
                         value={moments}
-                        onChange={(e) => setMoments(e.target.value as MomentsMode)}
-                        className="rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-[#0f172a] outline-none"
-                      >
-                        <option value="best">Best (Auto viral)</option>
-                        <option value="continuous">Continuous</option>
-                      </select>
+                        onChange={(v) => setMoments(v as MomentsMode)}
+                        options={[
+                          { value: "best", label: "Best (Auto)", hint: "Top viral highlights" },
+                          { value: "continuous", label: "Continuous", hint: "Cut start to end" },
+                        ]}
+                      />
                     </div>
                   )}
 
@@ -722,27 +793,34 @@ export function CreateShortsModal({
                             Estimated {estimateShortsCount(duration, shortsLength)} total
                           </div>
                         </div>
-                        <select
-                          value={clipCount === "auto" ? "auto" : [3, 5, 10, 15, 20].includes(clipCount) ? String(clipCount) : "custom"}
-                          onChange={(e) => {
-                            const v = e.target.value;
+                        <CustomSelect
+                          ariaLabel="Number of shorts"
+                          menuWidthClass="w-44"
+                          value={
+                            clipCount === "auto"
+                              ? "auto"
+                              : [3, 5, 10, 15, 20].includes(clipCount)
+                                ? String(clipCount)
+                                : "custom"
+                          }
+                          onChange={(v) => {
                             if (v === "auto") setClipCount("auto");
                             else if (v === "custom") setClipCount(customCount);
                             else setClipCount(Number(v));
                           }}
-                          className="rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-[#0f172a] outline-none"
-                        >
-                          <option value="auto">Auto</option>
-                          <option value="3">3 shorts</option>
-                          <option value="5">5 shorts</option>
-                          <option value="10">10 shorts</option>
-                          <option value="15">15 shorts</option>
-                          <option value="20">20 shorts</option>
-                          <option value="custom">Custom…</option>
-                        </select>
+                          options={[
+                            { value: "auto", label: "Auto" },
+                            { value: "3", label: "3 shorts" },
+                            { value: "5", label: "5 shorts" },
+                            { value: "10", label: "10 shorts" },
+                            { value: "15", label: "15 shorts" },
+                            { value: "20", label: "20 shorts" },
+                            { value: "custom", label: "Custom…" },
+                          ]}
+                        />
                       </div>
                       {clipCount !== "auto" && ![3, 5, 10, 15, 20].includes(clipCount) && (
-                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-lg px-2.5 py-1.5">
+                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
                           <span className="text-[11px] text-[#64748b]">Exact count (1–50):</span>
                           <input
                             type="number"
@@ -754,7 +832,7 @@ export function CreateShortsModal({
                               setCustomCount(n);
                               setClipCount(n);
                             }}
-                            className="w-16 rounded border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
+                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
                           />
                         </div>
                       )}
@@ -768,27 +846,34 @@ export function CreateShortsModal({
                           <div className="text-[13px] font-semibold text-[#0f172a]">Shorts length</div>
                           <div className="text-[11px] text-[#64748b]">Seconds per short</div>
                         </div>
-                        <select
-                          value={shortsLength === "auto" ? "auto" : [15, 30, 45, 60, 90].includes(shortsLength) ? String(shortsLength) : "custom"}
-                          onChange={(e) => {
-                            const v = e.target.value;
+                        <CustomSelect
+                          ariaLabel="Shorts length"
+                          menuWidthClass="w-44"
+                          value={
+                            shortsLength === "auto"
+                              ? "auto"
+                              : [15, 30, 45, 60, 90].includes(shortsLength)
+                                ? String(shortsLength)
+                                : "custom"
+                          }
+                          onChange={(v) => {
                             if (v === "auto") setShortsLength("auto");
                             else if (v === "custom") setShortsLength(customLen);
                             else setShortsLength(Number(v));
                           }}
-                          className="rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-[#0f172a] outline-none"
-                        >
-                          <option value="auto">Auto</option>
-                          <option value="15">15s</option>
-                          <option value="30">30s</option>
-                          <option value="45">45s</option>
-                          <option value="60">60s</option>
-                          <option value="90">90s</option>
-                          <option value="custom">Custom (s)…</option>
-                        </select>
+                          options={[
+                            { value: "auto", label: "Auto (30–60s)" },
+                            { value: "15", label: "15s" },
+                            { value: "30", label: "30s" },
+                            { value: "45", label: "45s" },
+                            { value: "60", label: "60s" },
+                            { value: "90", label: "90s" },
+                            { value: "custom", label: "Custom (s)…" },
+                          ]}
+                        />
                       </div>
                       {shortsLength !== "auto" && ![15, 30, 45, 60, 90].includes(shortsLength) && (
-                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-lg px-2.5 py-1.5">
+                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
                           <span className="text-[11px] text-[#64748b]">Duration (10–180s):</span>
                           <input
                             type="number"
@@ -800,7 +885,7 @@ export function CreateShortsModal({
                               setCustomLen(n);
                               setShortsLength(n);
                             }}
-                            className="w-16 rounded border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
+                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
                           />
                         </div>
                       )}
@@ -813,17 +898,19 @@ export function CreateShortsModal({
                       <div className="text-[13px] font-semibold text-[#0f172a]">Aspect ratio</div>
                       <div className="text-[11px] text-[#64748b]">Smart reframe to fit</div>
                     </div>
-                    <select
+                    <CustomSelect
+                      ariaLabel="Aspect ratio"
+                      menuWidthClass="w-44"
                       value={aspect}
-                      onChange={(e) => setAspect(e.target.value as Aspect)}
-                      className="rounded-lg border border-[#e5e7eb] bg-white px-2.5 py-1.5 text-[12.5px] font-medium text-[#0f172a] outline-none"
-                    >
-                      <option value="9:16">9:16</option>
-                      <option value="1:1">1:1</option>
-                      <option value="4:5">4:5</option>
-                      <option value="16:9">16:9</option>
-                      <option value="original">Original</option>
-                    </select>
+                      onChange={(v) => setAspect(v as Aspect)}
+                      options={[
+                        { value: "9:16", label: "9:16", hint: "Shorts · Reels · TikTok" },
+                        { value: "1:1", label: "1:1", hint: "Square post" },
+                        { value: "4:5", label: "4:5", hint: "Instagram feed" },
+                        { value: "16:9", label: "16:9", hint: "Landscape" },
+                        { value: "original", label: "Original" },
+                      ]}
+                    />
                   </div>
 
                   {mode !== "reframe" && (
@@ -835,7 +922,7 @@ export function CreateShortsModal({
                         aria-checked={captionsEnabled}
                         onClick={() => setCaptionsEnabled((v) => !v)}
                         className={`relative w-10 h-5 rounded-full transition-colors ${
-                          captionsEnabled ? "bg-[#3b82f6]" : "bg-[#cbd5e1]"
+                          captionsEnabled ? "bg-[#2563eb]" : "bg-[#cbd5e1]"
                         }`}
                       >
                         <span
@@ -851,7 +938,7 @@ export function CreateShortsModal({
                     <div className="flex items-center justify-between gap-2 pt-3">
                       <div>
                         <div className="text-[13px] font-semibold text-[#0f172a]">Intro title</div>
-                        <div className="text-[11px] text-[#64748b]">TikTok-style title overlay</div>
+                        <div className="text-[11px] text-[#64748b]">Hook title overlay</div>
                       </div>
                       <button
                         type="button"
@@ -859,7 +946,7 @@ export function CreateShortsModal({
                         aria-checked={introTitle}
                         onClick={() => setIntroTitle((v) => !v)}
                         className={`relative w-10 h-5 rounded-full transition-colors ${
-                          introTitle ? "bg-[#3b82f6]" : "bg-[#cbd5e1]"
+                          introTitle ? "bg-[#2563eb]" : "bg-[#cbd5e1]"
                         }`}
                       >
                         <span
@@ -890,6 +977,7 @@ export function CreateShortsModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

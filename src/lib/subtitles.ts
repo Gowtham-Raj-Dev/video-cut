@@ -28,13 +28,21 @@ export type CaptionPresetId =
   | "pink-punch"
   | "cyan-pill"
   | "dark-pill"
-  | "red-impact";
+  | "red-impact"
+  | "bebas-tall"
+  | "titan-bubble";
 
 export type CaptionFontId =
   | "montserrat"
+  | "bebas"
   | "anton"
+  | "oswald"
   | "bangers"
   | "poppins"
+  | "rubik"
+  | "syne"
+  | "jakarta"
+  | "titan"
   | "space"
   | "bricolage"
   | "marker"
@@ -74,14 +82,20 @@ export interface CaptionFontMeta {
 }
 
 export const CAPTION_FONTS: CaptionFontMeta[] = [
-  { id: "montserrat", label: "Montserrat", tag: "Klap Classic", cssVar: "--font-cap-montserrat", fallback: '"Montserrat", sans-serif', weight: 900 },
-  { id: "anton", label: "Anton", tag: "Viral Impact", cssVar: "--font-cap-anton", fallback: '"Anton", Impact, sans-serif', weight: 400 },
-  { id: "bangers", label: "Bangers", tag: "Comic Pop", cssVar: "--font-cap-bangers", fallback: '"Bangers", cursive, sans-serif', weight: 400 },
+  { id: "montserrat", label: "Montserrat", tag: "Viral Bold", cssVar: "--font-cap-montserrat", fallback: '"Montserrat", sans-serif', weight: 900 },
+  { id: "bebas", label: "Bebas Neue", tag: "Tall Shorts", cssVar: "--font-cap-bebas", fallback: '"Bebas Neue", Impact, sans-serif', weight: 400 },
+  { id: "anton", label: "Anton", tag: "Heavy Impact", cssVar: "--font-cap-anton", fallback: '"Anton", Impact, sans-serif', weight: 400 },
+  { id: "oswald", label: "Oswald", tag: "Condensed", cssVar: "--font-cap-oswald", fallback: '"Oswald", sans-serif', weight: 700 },
   { id: "poppins", label: "Poppins", tag: "Modern Clean", cssVar: "--font-cap-poppins", fallback: '"Poppins", sans-serif', weight: 800 },
-  { id: "space", label: "Space Grotesk", tag: "Futuristic", cssVar: "--font-cap-space", fallback: '"Space Grotesk", sans-serif', weight: 700 },
+  { id: "rubik", label: "Rubik", tag: "Rounded Bold", cssVar: "--font-cap-rubik", fallback: '"Rubik", sans-serif', weight: 900 },
+  { id: "bangers", label: "Bangers", tag: "Comic Pop", cssVar: "--font-cap-bangers", fallback: '"Bangers", cursive, sans-serif', weight: 400 },
+  { id: "titan", label: "Titan One", tag: "Chunky Pop", cssVar: "--font-cap-titan", fallback: '"Titan One", cursive, sans-serif', weight: 400 },
+  { id: "syne", label: "Syne", tag: "Bold Studio", cssVar: "--font-cap-syne", fallback: '"Syne", sans-serif', weight: 800 },
+  { id: "jakarta", label: "Plus Jakarta", tag: "Crisp UI", cssVar: "--font-cap-jakarta", fallback: '"Plus Jakarta Sans", sans-serif', weight: 800 },
+  { id: "space", label: "Space Grotesk", tag: "Geometric", cssVar: "--font-cap-space", fallback: '"Space Grotesk", sans-serif', weight: 700 },
   { id: "bricolage", label: "Bricolage", tag: "Creator", cssVar: "--font-heading", fallback: '"Bricolage Grotesque", sans-serif', weight: 800 },
-  { id: "marker", label: "Marker", tag: "Handwritten", cssVar: "--font-cap-marker", fallback: '"Permanent Marker", cursive', weight: 400 },
-  { id: "playfair", label: "Playfair", tag: "Editorial", cssVar: "--font-cap-playfair", fallback: '"Playfair Display", Georgia, serif', weight: 800 },
+  { id: "marker", label: "Permanent Marker", tag: "Handwritten", cssVar: "--font-cap-marker", fallback: '"Permanent Marker", cursive', weight: 400 },
+  { id: "playfair", label: "Playfair Display", tag: "Editorial", cssVar: "--font-cap-playfair", fallback: '"Playfair Display", Georgia, serif', weight: 800 },
 ];
 
 export interface CaptionPresetMeta {
@@ -267,6 +281,40 @@ export const CAPTION_PRESETS: CaptionPresetMeta[] = [
       animation: "none",
     },
   },
+  {
+    id: "bebas-tall",
+    label: "Bebas Tall",
+    hint: "Tall Shorts style",
+    patch: {
+      preset: "bebas-tall",
+      font: "bebas",
+      size: 6.0,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#4ade80",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.2,
+      animation: "pop",
+    },
+  },
+  {
+    id: "titan-bubble",
+    label: "Titan Bubble",
+    hint: "Chunky comic yellow",
+    patch: {
+      preset: "titan-bubble",
+      font: "titan",
+      size: 5.0,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#fb923c",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.24,
+      animation: "pop",
+    },
+  },
 ];
 
 export const defaultCaptionStyle = (): CaptionStyle => ({
@@ -289,17 +337,23 @@ export const defaultCaptionStyle = (): CaptionStyle => ({
 let cueCounter = 0;
 export const newCueId = () => `c${Date.now().toString(36)}${(cueCounter++).toString(36)}`;
 
-/** Resolves a CaptionFontId to a canvas-ready font-family string (including Tamil/Indic fallback). */
+/** Resolves a CaptionFontId to a canvas-ready font-family string (including Tamil/Hindi/Telugu/Kannada fallback). */
 export function resolveCaptionFontFamily(fontId: CaptionFontId): string {
   const meta = CAPTION_FONTS.find((f) => f.id === fontId) ?? CAPTION_FONTS[0];
   let resolved = meta.fallback;
   if (typeof window !== "undefined" && typeof document !== "undefined") {
-    const cssVal = getComputedStyle(document.documentElement).getPropertyValue(meta.cssVar).trim();
+    const cs = getComputedStyle(document.documentElement);
+    const cssVal = cs.getPropertyValue(meta.cssVar).trim();
     if (cssVal) resolved = cssVal;
-    const tamil = getComputedStyle(document.documentElement).getPropertyValue("--font-cap-tamil").trim();
-    if (tamil) return `${resolved}, ${tamil}, system-ui, sans-serif`;
+    const indic = [
+      cs.getPropertyValue("--font-cap-tamil").trim(),
+      cs.getPropertyValue("--font-cap-devanagari").trim(),
+      cs.getPropertyValue("--font-cap-telugu").trim(),
+      cs.getPropertyValue("--font-cap-kannada").trim(),
+    ].filter(Boolean);
+    if (indic.length) return `${resolved}, ${indic.join(", ")}, system-ui, sans-serif`;
   }
-  return `${resolved}, "Noto Sans Tamil", system-ui, sans-serif`;
+  return `${resolved}, "Noto Sans Tamil", "Noto Sans Devanagari", "Noto Sans Telugu", "Noto Sans Kannada", system-ui, sans-serif`;
 }
 
 export function getCaptionFontWeight(fontId: CaptionFontId): number {

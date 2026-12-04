@@ -2,15 +2,24 @@ import type { Metadata, Viewport } from "next";
 import {
   Anton,
   Bangers,
+  Bebas_Neue,
   Bricolage_Grotesque,
   Geist,
   Geist_Mono,
   Montserrat,
+  Noto_Sans_Devanagari,
+  Noto_Sans_Kannada,
   Noto_Sans_Tamil,
+  Noto_Sans_Telugu,
+  Oswald,
   Permanent_Marker,
   Playfair_Display,
+  Plus_Jakarta_Sans,
   Poppins,
+  Rubik,
   Space_Grotesk,
+  Syne,
+  Titan_One,
 } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
@@ -45,15 +54,24 @@ const code = Geist_Mono({
   display: "swap",
 });
 
-// Viral Klap-style caption fonts (self-hosted at build time so canvas rendering never taints)
+// Viral caption & Indic fonts (self-hosted at build time so canvas rendering never taints)
 const capMontserrat = Montserrat({ subsets: ["latin"], weight: ["700", "800", "900"], variable: "--font-cap-montserrat", display: "swap" });
 const capAnton = Anton({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-anton", display: "swap" });
+const capBebas = Bebas_Neue({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-bebas", display: "swap" });
+const capOswald = Oswald({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-cap-oswald", display: "swap" });
 const capBangers = Bangers({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-bangers", display: "swap" });
 const capPoppins = Poppins({ subsets: ["latin"], weight: ["600", "700", "800"], variable: "--font-cap-poppins", display: "swap" });
+const capRubik = Rubik({ subsets: ["latin"], weight: ["700", "800", "900"], variable: "--font-cap-rubik", display: "swap" });
+const capSyne = Syne({ subsets: ["latin"], weight: ["700", "800"], variable: "--font-cap-syne", display: "swap" });
+const capJakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["700", "800"], variable: "--font-cap-jakarta", display: "swap" });
+const capTitan = Titan_One({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-titan", display: "swap" });
 const capSpace = Space_Grotesk({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-cap-space", display: "swap" });
 const capMarker = Permanent_Marker({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-marker", display: "swap" });
 const capPlayfair = Playfair_Display({ subsets: ["latin"], weight: ["700", "800"], variable: "--font-cap-playfair", display: "swap" });
 const capTamil = Noto_Sans_Tamil({ subsets: ["tamil"], weight: ["600", "700", "800"], variable: "--font-cap-tamil", display: "swap" });
+const capDevanagari = Noto_Sans_Devanagari({ subsets: ["devanagari"], weight: ["600", "700", "800"], variable: "--font-cap-devanagari", display: "swap" });
+const capTelugu = Noto_Sans_Telugu({ subsets: ["telugu"], weight: ["600", "700", "800"], variable: "--font-cap-telugu", display: "swap" });
+const capKannada = Noto_Sans_Kannada({ subsets: ["kannada"], weight: ["600", "700", "800"], variable: "--font-cap-kannada", display: "swap" });
 
 const FONT_VARS = [
   body.variable,
@@ -61,12 +79,21 @@ const FONT_VARS = [
   code.variable,
   capMontserrat.variable,
   capAnton.variable,
+  capBebas.variable,
+  capOswald.variable,
   capBangers.variable,
   capPoppins.variable,
+  capRubik.variable,
+  capSyne.variable,
+  capJakarta.variable,
+  capTitan.variable,
   capSpace.variable,
   capMarker.variable,
   capPlayfair.variable,
   capTamil.variable,
+  capDevanagari.variable,
+  capTelugu.variable,
+  capKannada.variable,
 ].join(" ");
 
 export const viewport: Viewport = {
