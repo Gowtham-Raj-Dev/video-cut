@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { CustomSelect } from "@/components/CustomSelect";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
+import { estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
 import { Aspect, Fit, defaultEdit, drawFrame, outputDims } from "@/lib/editor";
 import { formatTime } from "@/lib/formatters";
@@ -216,6 +217,10 @@ export function CreateShortsModal({
   const [customTemplates, setCustomTemplates] = useState<CustomCaptionTemplate[]>([]);
 
   const [moments, setMoments] = useState<MomentsMode>(initialConfig?.moments ?? "best");
+  const [clipCount, setClipCount] = useState<number | "auto">(initialConfig?.clipCount ?? "auto");
+  const [customCount, setCustomCount] = useState(10);
+  const [shortsLength, setShortsLength] = useState<number | "auto">(initialConfig?.shortsLength ?? "auto");
+  const [customLen, setCustomLen] = useState(30);
   const [aspect, setAspect] = useState<Aspect>(initialConfig?.aspect ?? "9:16");
   const [frameFit, setFrameFit] = useState<Fit>(initialConfig?.frameFit ?? "fill");
   const [bgColor, setBgColor] = useState<string>(initialConfig?.bgColor ?? "#000000");
@@ -462,6 +467,12 @@ export function CreateShortsModal({
     }
   };
 
+  const estimatedTotal = useMemo(() => {
+    if (mode !== "shorts") return 1;
+    if (clipCount !== "auto") return clipCount;
+    return estimateShortsCount(duration, shortsLength, moments);
+  }, [mode, clipCount, moments, shortsLength, duration]);
+
   const pagePresets = useMemo(() => {
     const start = pageIdx * 9;
     return CAPTION_PRESETS.slice(start, start + 9);
@@ -486,8 +497,8 @@ export function CreateShortsModal({
       mode,
       sourceLanguage,
       moments,
-      clipCount: "auto",
-      shortsLength: "auto",
+      clipCount: clipCount === "auto" ? "auto" : Math.max(1, Math.min(50, clipCount)),
+      shortsLength: shortsLength === "auto" ? "auto" : Math.max(10, Math.min(180, shortsLength)),
       rangeStart: 0,
       rangeEnd: duration,
       aspect,
@@ -718,7 +729,7 @@ export function CreateShortsModal({
                 >
                   <span className="block text-[11px] font-semibold leading-tight">Full Video (0s miss)</span>
                   <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
-                    All {formatTime(duration)} cut
+                    {shortsLength === "auto" ? "30s" : `${shortsLength}s`} cuts · {formatTime(duration)}
                   </span>
                 </button>
               </div>
@@ -1090,7 +1101,7 @@ export function CreateShortsModal({
               </button>
 
               {optionsOpen && (
-                <div className="absolute bottom-12 right-0 z-50 w-[320px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.25)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
+                <div className="absolute bottom-12 right-0 z-50 w-[320px] max-h-[70vh] overflow-y-auto rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.25)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
                   {mode === "shorts" && (
                     <div className="flex items-center justify-between gap-2 pt-0">
                       <div>
@@ -1106,9 +1117,121 @@ export function CreateShortsModal({
                         onChange={(v) => setMoments(v as MomentsMode)}
                         options={[
                           { value: "best", label: "Auto Viral Cuts", hint: "Top viral highlights" },
-                          { value: "continuous", label: "Full Video (0s miss)", hint: "100% start to end" },
+                          { value: "continuous", label: "Full Video (0s miss)", hint: "30s cuts + split extra evenly" },
                         ]}
                       />
+                    </div>
+                  )}
+
+                  {mode === "shorts" && (
+                    <div className="pt-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[13px] font-semibold text-[#0f172a]">Number of shorts</div>
+                          <div className="text-[11px] text-[#64748b]">
+                            Estimated {estimatedTotal} cut{estimatedTotal === 1 ? "" : "s"}
+                          </div>
+                        </div>
+                        <CustomSelect
+                          ariaLabel="Number of shorts"
+                          menuWidthClass="w-44"
+                          value={
+                            clipCount === "auto"
+                              ? "auto"
+                              : [1, 3, 5, 10, 15, 20].includes(clipCount)
+                                ? String(clipCount)
+                                : "custom"
+                          }
+                          onChange={(v) => {
+                            if (v === "auto") setClipCount("auto");
+                            else if (v === "custom") setClipCount(customCount);
+                            else setClipCount(Number(v));
+                          }}
+                          options={[
+                            { value: "auto", label: "Auto" },
+                            { value: "1", label: "1 short", hint: "Single Short only" },
+                            { value: "3", label: "3 shorts" },
+                            { value: "5", label: "5 shorts" },
+                            { value: "10", label: "10 shorts" },
+                            { value: "15", label: "15 shorts" },
+                            { value: "20", label: "20 shorts" },
+                            { value: "custom", label: "Custom…" },
+                          ]}
+                        />
+                      </div>
+                      {clipCount !== "auto" && ![1, 3, 5, 10, 15, 20].includes(clipCount) && (
+                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
+                          <span className="text-[11px] text-[#64748b]">Exact count (1–50):</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            value={clipCount}
+                            onChange={(e) => {
+                              const n = Math.max(1, Math.min(50, Number(e.target.value) || 1));
+                              setCustomCount(n);
+                              setClipCount(n);
+                            }}
+                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {mode === "shorts" && (
+                    <div className="pt-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[13px] font-semibold text-[#0f172a]">Shorts length</div>
+                          <div className="text-[11px] text-[#64748b]">Seconds per cut</div>
+                        </div>
+                        <CustomSelect
+                          ariaLabel="Shorts length"
+                          menuWidthClass="w-44"
+                          value={
+                            shortsLength === "auto"
+                              ? "auto"
+                              : [15, 30, 45, 60, 90].includes(shortsLength)
+                                ? String(shortsLength)
+                                : "custom"
+                          }
+                          onChange={(v) => {
+                            if (v === "auto") setShortsLength("auto");
+                            else if (v === "custom") setShortsLength(customLen);
+                            else setShortsLength(Number(v));
+                          }}
+                          options={[
+                            {
+                              value: "auto",
+                              label: moments === "continuous" ? "Auto (30s)" : "Auto (30–45s)",
+                            },
+                            { value: "15", label: "15s" },
+                            { value: "30", label: "30s" },
+                            { value: "45", label: "45s" },
+                            { value: "60", label: "60s" },
+                            { value: "90", label: "90s" },
+                            { value: "custom", label: "Custom (s)…" },
+                          ]}
+                        />
+                      </div>
+                      {shortsLength !== "auto" && ![15, 30, 45, 60, 90].includes(shortsLength) && (
+                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
+                          <span className="text-[11px] text-[#64748b]">Duration (10–180s):</span>
+                          <input
+                            type="number"
+                            min={10}
+                            max={180}
+                            value={shortsLength}
+                            onChange={(e) => {
+                              const n = Math.max(10, Math.min(180, Number(e.target.value) || 30));
+                              setCustomLen(n);
+                              setShortsLength(n);
+                            }}
+                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1204,7 +1327,7 @@ export function CreateShortsModal({
             >
               <Sparkles className="w-3.5 h-3.5" />
               {mode === "shorts"
-                ? "Generate Shorts"
+                ? `Generate ~${estimatedTotal} short${estimatedTotal === 1 ? "" : "s"}`
                 : mode === "captions"
                   ? "Generate captions"
                   : "Reframe video"}

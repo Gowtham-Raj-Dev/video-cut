@@ -412,6 +412,13 @@ export function estimateShortsCount(
   if (durationSec <= 0) return 1;
   const len = targetLen === "auto" ? (mode === "continuous" ? 30 : 38) : Math.max(10, targetLen);
   if (mode === "continuous") {
+    if (durationSec <= len) return 1;
+    const floorCount = Math.floor(durationSec / len);
+    const rem = durationSec - floorCount * len;
+    // Small trailing extra (e.g. 5-12s) is distributed evenly across all floorCount shorts
+    if (floorCount >= 1 && rem > 0 && rem < Math.max(12, len * 0.45)) {
+      return Math.max(1, Math.min(120, floorCount));
+    }
     return Math.max(1, Math.min(120, Math.ceil(durationSec / len)));
   }
   return Math.max(1, Math.min(25, Math.round(durationSec / len)));
@@ -446,8 +453,13 @@ export function findViralClips(
     .filter((c) => c.end > startBound + 0.05 && c.start < endBound - 0.05)
     .sort((a, b) => a.start - b.start);
 
-  // If the selected range is already Short-length (<=75s) and no explicit count was forced, keep it as 1 clean Short.
-  if (rangeSpan <= 75 && (!opts.clipCount || opts.clipCount === "auto")) {
+  if (
+    rangeSpan <= 8 ||
+    (rangeSpan <= 75 &&
+      (!opts.clipCount || opts.clipCount === "auto") &&
+      (!opts.targetLen || opts.targetLen === "auto") &&
+      mode === "best")
+  ) {
     const scored = scoreWindow(0, sortedCues, startBound, endBound, startBound, rangeSpan, energy, mode, opts.language, opts.sourceTitle);
     return [
       {
@@ -465,27 +477,46 @@ export function findViralClips(
     ];
   }
 
-  // ---------------- FULL RANGE CONTINUOUS MODE (0s MISSED) ----------------
+  // ---------------- FULL RANGE CONTINUOUS MODE (0s MISSED, EVENLY DISTRIBUTED) ----------------
   if (mode === "continuous") {
     const explicitCount = opts.clipCount && opts.clipCount !== "auto" ? Math.max(1, Math.min(120, opts.clipCount)) : null;
-    const targetCount = explicitCount ?? Math.max(1, Math.ceil(rangeSpan / resolvedLen));
-    const stepLen = explicitCount ? rangeSpan / explicitCount : resolvedLen;
+    let targetCount: number;
+    let stepLen: number;
+
+    if (explicitCount) {
+      targetCount = explicitCount;
+      stepLen = rangeSpan / explicitCount;
+    } else if (rangeSpan <= resolvedLen) {
+      targetCount = 1;
+      stepLen = rangeSpan;
+    } else {
+      const floorCount = Math.floor(rangeSpan / resolvedLen);
+      const rem = rangeSpan - floorCount * resolvedLen;
+      // When the trailing tail is small (e.g. 5-12s extra), add an equal share to EVERY Short instead of leaving a short orphan clip
+      if (floorCount >= 1 && rem > 0 && rem < Math.max(12, resolvedLen * 0.45)) {
+        targetCount = floorCount;
+        stepLen = rangeSpan / floorCount;
+      } else {
+        targetCount = Math.max(1, Math.ceil(rangeSpan / resolvedLen));
+        stepLen = rangeSpan / targetCount;
+      }
+    }
 
     const out: ViralClipSuggestion[] = [];
     let cursor = startBound;
 
     for (let idx = 0; idx < targetCount && cursor < endBound - 0.1; idx++) {
-      const isLastSlot = explicitCount ? idx === targetCount - 1 : endBound - (cursor + stepLen) < Math.min(8, stepLen * 0.35);
-      let end = isLastSlot ? endBound : Math.min(endBound, cursor + stepLen);
+      const isLastSlot = idx === targetCount - 1;
+      let end = isLastSlot ? endBound : Math.min(endBound, startBound + stepLen * (idx + 1));
 
       if (!isLastSlot && sortedCues.length >= 2) {
-        const tolerance = Math.min(4.5, stepLen * 0.2);
-        const minAllowedEnd = cursor + Math.max(6, stepLen * 0.55);
+        const tolerance = Math.min(1.6, stepLen * 0.08);
+        const minAllowedEnd = cursor + Math.max(6, stepLen * 0.65);
         let bestEnd = end;
         let bestScore = Infinity;
         for (const c of sortedCues) {
           if (c.end >= minAllowedEnd && c.end <= endBound - 2 && Math.abs(c.end - end) <= tolerance) {
-            const dist = Math.abs(c.end - end) - (/[.!?।]$/.test(c.text.trim()) ? 1.5 : 0);
+            const dist = Math.abs(c.end - end) - (/[.!?।]$/.test(c.text.trim()) ? 0.8 : 0);
             if (dist < bestScore) {
               bestScore = dist;
               bestEnd = Math.min(endBound, c.end + 0.08);
