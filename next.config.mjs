@@ -23,6 +23,9 @@ const nextConfig = {
       ? "https://videocut.codelove.in"
       : "http://localhost:3000",
   },
+  experimental: {
+    agentUpgrade: "security",
+  },
 };
 
 export default nextConfig;
