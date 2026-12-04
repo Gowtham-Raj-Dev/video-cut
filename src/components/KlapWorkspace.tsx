@@ -52,7 +52,7 @@ import {
   listProjects,
   saveProject,
 } from "@/lib/project-store";
-import { CaptionStyle, SubtitleCue, exportSrt, rechunkCues } from "@/lib/subtitles";
+import { CaptionStyle, SubtitleCue, exportSrt, newCueId, rechunkCues, syncWordsTiming } from "@/lib/subtitles";
 
 const SHOW_LOCAL_SAMPLE = process.env.NODE_ENV !== "production";
 const LOCAL_SAMPLE = "[Toonworld4all] Jackie Chan Adventures S01E01 Remastered 720p HEVC 10bit WEB-DL Multi Audio.mkv";
@@ -181,6 +181,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [langAudioUrl, setLangAudioUrl] = useState("");
   const [activeSegIdx, setActiveSegIdx] = useState(0);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [editingLyricsId, setEditingLyricsId] = useState<string | null>(null);
+  const [lyricsDraft, setLyricsDraft] = useState("");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [frameEditorSegId, setFrameEditorSegId] = useState<string | null>(null);
   const [autoFocusingId, setAutoFocusingId] = useState<string | null>(null);
@@ -722,6 +724,73 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
     };
     setActiveProject(nextProj);
     setClipExports({});
+    await saveProject(nextProj);
+  };
+
+  const saveSegLyrics = async (seg: Seg, rawText: string) => {
+    if (!activeProject) return;
+    const cleaned = rawText.normalize("NFC").replace(/\s+/g, " ").trim();
+    const maxWords = activeProject.config.captionStyle.maxWordsPerLine || 3;
+    const outsideCues = activeProject.cues.filter((c) => c.end <= seg.start + 0.05 || c.start >= seg.end - 0.05);
+    const insideCues = activeProject.cues
+      .filter((c) => c.end > seg.start + 0.05 && c.start < seg.end - 0.05)
+      .sort((a, b) => a.start - b.start);
+
+    let replacement: SubtitleCue[] = [];
+    if (cleaned) {
+      if (insideCues.length >= 2) {
+        // Map corrected words proportionally across the already-detected vocal slots so timing stays locked to voice
+        const words = cleaned.split(/\s+/).filter(Boolean);
+        const slotWeights = insideCues.map((c) => Math.max(0.25, c.end - c.start));
+        const totalSlotDur = slotWeights.reduce((a, b) => a + b, 0) || 1;
+        let wCursor = 0;
+        const mapped: SubtitleCue[] = [];
+        for (let i = 0; i < insideCues.length; i++) {
+          const share =
+            i === insideCues.length - 1
+              ? words.length - wCursor
+              : Math.max(1, Math.round((slotWeights[i] / totalSlotDur) * words.length));
+          const sliceWords = words.slice(wCursor, wCursor + share);
+          wCursor += sliceWords.length;
+          if (!sliceWords.length) continue;
+          const text = sliceWords.join(" ");
+          const start = Math.max(seg.start, insideCues[i].start);
+          const end = Math.min(seg.end, Math.max(start + 0.2, insideCues[i].end));
+          mapped.push({
+            id: newCueId(),
+            start,
+            end,
+            text,
+            words: syncWordsTiming(text, start, end),
+          });
+        }
+        replacement = rechunkCues(mapped, maxWords);
+      } else {
+        const s0 = insideCues[0]?.start ?? seg.start + 0.15;
+        const s1 = insideCues[0]?.end ?? Math.max(s0 + 0.8, seg.end - 0.15);
+        replacement = rechunkCues(
+          [{ id: newCueId(), start: s0, end: s1, text: cleaned, words: syncWordsTiming(cleaned, s0, s1) }],
+          maxWords,
+        );
+      }
+    }
+
+    const nextCues = [...outsideCues, ...replacement].sort((a, b) => a.start - b.start);
+    const nextProj: SavedVideoProject = {
+      ...activeProject,
+      cues: nextCues,
+      config: {
+        ...activeProject.config,
+        captionsEnabled: cleaned ? true : activeProject.config.captionsEnabled,
+      },
+    };
+    setActiveProject(nextProj);
+    setEditingLyricsId(null);
+    setClipExports((prev) => {
+      const copy = { ...prev };
+      delete copy[seg.id];
+      return copy;
+    });
     await saveProject(nextProj);
   };
 
@@ -1929,33 +1998,70 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                       />
                     </div>
 
-                    {/* Transcript Section */}
+                    {/* Transcript / Editable Lyrics Section */}
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-[14px] font-bold text-[#0f172a]">Transcript</h3>
-                        {transcriptText && (
+                        <h3 className="text-[14px] font-bold text-[#0f172a]">Transcript / Lyrics</h3>
+                        <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => {
-                              navigator.clipboard?.writeText(transcriptText);
-                              setCopiedId(seg.id);
-                              setTimeout(() => setCopiedId(null), 1500);
+                              if (editingLyricsId === seg.id) {
+                                setEditingLyricsId(null);
+                              } else {
+                                setLyricsDraft(transcriptText);
+                                setEditingLyricsId(seg.id);
+                              }
                             }}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#0f172a] bg-[#f1f5f9] hover:bg-[#e2e8f0] inline-flex items-center gap-1"
                           >
-                            {copiedId === seg.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                            {copiedId === seg.id ? "Copied" : "Copy"}
+                            <Pencil className="w-3 h-3" />
+                            {editingLyricsId === seg.id ? "Cancel" : "Edit lyrics"}
                           </button>
-                        )}
+                          {transcriptText && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(transcriptText);
+                                setCopiedId(seg.id);
+                                setTimeout(() => setCopiedId(null), 1500);
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-[#64748b] hover:text-[#0f172a] hover:bg-[#f3f4f6] inline-flex items-center gap-1"
+                            >
+                              {copiedId === seg.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                              {copiedId === seg.id ? "Copied" : "Copy"}
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      {transcriptText ? (
+                      {editingLyricsId === seg.id ? (
+                        <div className="space-y-2">
+                          <textarea
+                            rows={4}
+                            value={lyricsDraft}
+                            onChange={(e) => setLyricsDraft(e.target.value)}
+                            placeholder="Type or paste the exact Tamil/English lyrics for this Short…"
+                            className="w-full rounded-xl border border-[#cbd5e1] bg-[#f8fafc] px-3 py-2 text-[13.5px] leading-relaxed text-[#0f172a] outline-none focus:border-[#0f172a] resize-y"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => saveSegLyrics(seg, lyricsDraft)}
+                              className="px-3 py-1.5 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Save &amp; Sync Captions
+                            </button>
+                          </div>
+                        </div>
+                      ) : transcriptText ? (
                         <p className="text-[14px] leading-[1.7] text-[#334155]">
                           {transcriptText}
                         </p>
                       ) : (
                         <p className="text-[13px] text-[#94a3b8] italic">
-                          No spoken transcript detected in this segment.
+                          No spoken transcript detected in this segment — click Edit lyrics to add manually.
                         </p>
                       )}
                     </div>

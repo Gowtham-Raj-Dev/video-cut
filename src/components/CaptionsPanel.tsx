@@ -55,7 +55,7 @@ export interface CaptionsPanelProps {
   onTranscribe: (opts: {
     language: string;
     modelId: WhisperModelId;
-    provider: "local" | "groq" | "openai";
+    provider: "local" | "gemini" | "groq" | "openai";
     apiKey: string;
     task: "transcribe" | "translate";
     scope: "part" | "full";
@@ -88,7 +88,7 @@ export function CaptionsPanel({
   const [subTab, setSubTab] = useState<"ai" | "style" | "edit">(cues.length ? "style" : "ai");
   const [language, setLanguage] = useState("auto");
   const [task, setTask] = useState<"transcribe" | "translate">("transcribe");
-  const [provider, setProvider] = useState<"local" | "groq" | "openai">("local");
+  const [provider, setProvider] = useState<"local" | "gemini" | "groq" | "openai">("local");
   const [modelId, setModelId] = useState<WhisperModelId>("Xenova/whisper-base");
   const [scope, setScope] = useState<"part" | "full">(activeRange ? "part" : "full");
   const [apiKey, setApiKey] = useState("");
@@ -252,10 +252,11 @@ export function CaptionsPanel({
 
             <div className="space-y-1.5">
               <span className="label">AI Engine</span>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     ["local", "Free Local", "On device"],
+                    ["gemini", "Gemini 2.5", "Songs & Lyrics"],
                     ["groq", "Groq Fast", "API key"],
                     ["openai", "OpenAI", "API key"],
                   ] as const
@@ -279,9 +280,9 @@ export function CaptionsPanel({
                 <label className="block space-y-1">
                   <span className="label">Local Model</span>
                   <select value={modelId} onChange={(e) => setModelId(e.target.value as WhisperModelId)} className={inputCls}>
-                    <option value="santhosh63/whisper-tamil-medium-web">Tamil Fine-Tuned AI (~740MB · Best Tamil)</option>
-                    <option value="onnx-community/whisper-large-v3-turbo">Large-v3 Turbo (~540MB · High Accuracy)</option>
+                    <option value="onnx-community/whisper-large-v3-turbo">Large-v3 Turbo (~540MB · Best Tamil &amp; Songs)</option>
                     <option value="Xenova/whisper-small">Multilingual Small (~240MB · Balanced)</option>
+                    <option value="santhosh63/whisper-tamil-medium-web">Tamil Speech/Dialogue Only (~740MB)</option>
                     <option value="Xenova/whisper-base">Multilingual Base (~75MB · Light)</option>
                     <option value="Xenova/whisper-tiny">Multilingual Tiny (~40MB · Fastest)</option>
                     <option value="Xenova/whisper-tiny.en">English Only Tiny (~40MB · Crisp)</option>
@@ -310,14 +311,27 @@ export function CaptionsPanel({
               </div>
             ) : (
               <label className="block space-y-1">
-                <span className="label flex items-center gap-1">
-                  <KeyRound className="w-3 h-3" /> {provider === "groq" ? "Groq API Key" : "OpenAI API Key"}
+                <span className="label flex items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1">
+                    <KeyRound className="w-3 h-3" />{" "}
+                    {provider === "gemini" ? "Gemini API Key" : provider === "groq" ? "Groq API Key" : "OpenAI API Key"}
+                  </span>
+                  {provider === "gemini" && (
+                    <a
+                      href="https://aistudio.google.com/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[10px] underline text-[color:var(--brand-fg)]"
+                    >
+                      Get free key ↗
+                    </a>
+                  )}
                 </span>
                 <input
                   type="password"
                   value={apiKey}
                   onChange={(e) => saveKey(e.target.value)}
-                  placeholder={provider === "groq" ? "gsk_..." : "sk-..."}
+                  placeholder={provider === "gemini" ? "AIza..." : provider === "groq" ? "gsk_..." : "sk-..."}
                   className={inputCls}
                 />
                 <span className="block text-[10px] text-[color:var(--muted)]">Stored only in your browser.</span>

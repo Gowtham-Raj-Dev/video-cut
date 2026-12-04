@@ -1107,7 +1107,7 @@ export function VideoEditor({
     async (opts: {
       language: string;
       modelId: WhisperModelId;
-      provider: "local" | "groq" | "openai";
+      provider: "local" | "gemini" | "groq" | "openai";
       apiKey: string;
       task: "transcribe" | "translate";
       scope?: "part" | "full";

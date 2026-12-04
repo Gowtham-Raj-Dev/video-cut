@@ -86,7 +86,18 @@ async function getTranscriber(modelId: string): Promise<{ transcriber: any; acti
           progress_callback,
         } as any);
       } catch {
-        // Fall through to WASM q8
+        // Fall through to compact q4 WASM
+      }
+    }
+    if (targetId === "onnx-community/whisper-large-v3-turbo") {
+      try {
+        return await pipeline("automatic-speech-recognition", targetId, {
+          device: "wasm",
+          dtype: "q4",
+          progress_callback,
+        } as any);
+      } catch {
+        // Fall through to q8
       }
     }
     if (gpu.available && targetId === "santhosh63/whisper-tamil-medium-web") {
@@ -186,6 +197,11 @@ const HALLUCINATIONS = [
   "subtitles by",
   "captioned by",
   "mbc",
+  "நரேந்திரமோடி",
+  "நரேந்திர மோடி",
+  "குடியுரிமை திருத்த",
+  "இதுதொடர்பாக பிரதமர்",
+  "வாழ்த்துச் செய்தியில்",
 ];
 
 /**
@@ -378,7 +394,7 @@ function detectVadPhraseSlices(
   const median = sortedRms[Math.floor(sortedRms.length * 0.5)] ?? 0.008;
   const thresh = Math.max(0.0032, Math.min(0.032, floor * 1.85 + (median - floor) * 0.25));
 
-  const minSilenceFrames = 5; // 250ms pause splits phrases sharply
+  const minSilenceFrames = 7; // 350ms pause splits phrases cleanly while keeping sung notes unbroken
   const padFrames = 2; // 100ms context pad
   const maxFrames = 130; // 6.5s max phrase keeps timestamps tightly synced
   const minSplitFrames = 60; // 3s min before splitting long singing/speech
@@ -598,7 +614,8 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
         }
 
         let res: any;
-        if (isIndic && sliceDur <= 7.5) {
+        const wantBeams = isFineTunedTamil && sliceDur <= 7.5;
+        if (wantBeams) {
           try {
             res = await transcriber(slice, { ...baseOpts, num_beams: 2 });
           } catch {

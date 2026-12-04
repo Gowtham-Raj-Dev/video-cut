@@ -85,6 +85,7 @@ const MODE_META: Record<
 };
 
 type EngineOptionId =
+  | "gemini"
   | "local-tamil"
   | "local-turbo"
   | "local-small"
@@ -203,7 +204,7 @@ export function CreateShortsModal({
     return -1;
   });
 
-  const [provider, setProvider] = useState<"local" | "groq" | "openai">(initialConfig?.provider ?? "local");
+  const [provider, setProvider] = useState<"local" | "gemini" | "groq" | "openai">(initialConfig?.provider ?? "local");
   const [modelId, setModelId] = useState<WhisperModelId>(
     initialConfig?.modelId ?? pickDefaultWhisperModel(initialConfig?.sourceLanguage ?? "auto"),
   );
@@ -242,8 +243,10 @@ export function CreateShortsModal({
     setCustomTemplates(loadCustomTemplates());
     try {
       const saved = localStorage.getItem(`videocut_key_${provider}`);
-      if (saved) setApiKey(saved);
-    } catch {}
+      setApiKey(saved || "");
+    } catch {
+      setApiKey("");
+    }
   }, [provider]);
 
   useEffect(() => {
@@ -403,7 +406,7 @@ export function CreateShortsModal({
     setSourceLanguage(lang);
     if (provider === "local") {
       try {
-        const saved = localStorage.getItem(`videocut_lang_model_v2_${lang}`) as WhisperModelId | null;
+        const saved = localStorage.getItem(`videocut_lang_model_v3_${lang}`) as WhisperModelId | null;
         if (saved) {
           setModelId(saved);
           return;
@@ -414,24 +417,26 @@ export function CreateShortsModal({
   };
 
   const engineOptionValue: EngineOptionId =
-    provider === "groq"
-      ? "groq"
-      : provider === "openai"
-        ? "openai"
-        : modelId === "santhosh63/whisper-tamil-medium-web"
-          ? "local-tamil"
-          : modelId === "onnx-community/whisper-large-v3-turbo"
-            ? "local-turbo"
-            : modelId === "Xenova/whisper-small"
-              ? "local-small"
-              : modelId === "Xenova/whisper-tiny"
-                ? "local-tiny"
-                : modelId === "Xenova/whisper-tiny.en"
-                  ? "local-tiny-en"
-                  : "local-base";
+    provider === "gemini"
+      ? "gemini"
+      : provider === "groq"
+        ? "groq"
+        : provider === "openai"
+          ? "openai"
+          : modelId === "santhosh63/whisper-tamil-medium-web"
+            ? "local-tamil"
+            : modelId === "onnx-community/whisper-large-v3-turbo"
+              ? "local-turbo"
+              : modelId === "Xenova/whisper-small"
+                ? "local-small"
+                : modelId === "Xenova/whisper-tiny"
+                  ? "local-tiny"
+                  : modelId === "Xenova/whisper-tiny.en"
+                    ? "local-tiny-en"
+                    : "local-base";
 
   const handleEngineOptionChange = (val: string) => {
-    if (val === "groq" || val === "openai") {
+    if (val === "gemini" || val === "groq" || val === "openai") {
       setProvider(val);
       return;
     }
@@ -450,7 +455,7 @@ export function CreateShortsModal({
                 : "Xenova/whisper-base";
     setModelId(nextModel);
     try {
-      localStorage.setItem(`videocut_lang_model_v2_${sourceLanguage}`, nextModel);
+      localStorage.setItem(`videocut_lang_model_v3_${sourceLanguage}`, nextModel);
     } catch {}
   };
 
@@ -485,8 +490,9 @@ export function CreateShortsModal({
   const previewModeMeta = MODE_META[hoveredMode ?? mode];
 
   const handleSubmit = () => {
-    if ((provider === "groq" || provider === "openai") && !apiKey.trim()) {
-      alert(`Please paste your ${provider === "groq" ? "Groq" : "OpenAI"} API key, or switch Voice engine back to Browser AI.`);
+    if ((provider === "gemini" || provider === "groq" || provider === "openai") && !apiKey.trim()) {
+      const name = provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : "OpenAI";
+      alert(`Please paste your ${name} API key, or switch Voice AI back to Browser AI.`);
       return;
     }
     const resolvedStyle: CaptionStyle = {
@@ -807,19 +813,24 @@ export function CreateShortsModal({
                   onChange={handleEngineOptionChange}
                   options={[
                     {
-                      value: "local-tamil",
-                      label: `Tamil Fine-Tuned AI${cachedModels["santhosh63/whisper-tamil-medium-web"] ? " ✓" : " (~740MB)"}`,
-                      hint: "Dedicated Tamil speech & lyrics model · 1-time download",
+                      value: "gemini",
+                      label: "Gemini 2.5 Flash · Songs Best",
+                      hint: "Understands Tamil songs, music & lyrics cleanly (Free API key)",
                     },
                     {
                       value: "local-turbo",
-                      label: `Large-v3 Turbo${cachedModels["onnx-community/whisper-large-v3-turbo"] ? " ✓" : " (~540MB)"}`,
-                      hint: "High Tamil & English accuracy · Fast on WebGPU",
+                      label: `Large-v3 Turbo · Browser${cachedModels["onnx-community/whisper-large-v3-turbo"] ? " ✓" : " (~540MB)"}`,
+                      hint: "Free on-device · Best offline Tamil & speech (1-time download)",
                     },
                     {
                       value: "local-small",
-                      label: `Browser Small · Balanced${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
-                      hint: "Good Tamil/Indic speech · Faster download than Medium",
+                      label: `Browser Small · Faster${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
+                      hint: "Lighter download (~240MB) · Good clear speech",
+                    },
+                    {
+                      value: "local-tamil",
+                      label: `Tamil News Model${cachedModels["santhosh63/whisper-tamil-medium-web"] ? " ✓" : " (~740MB)"}`,
+                      hint: "Speech/news dialogue only (not recommended for songs/music)",
                     },
                     {
                       value: "local-base",
@@ -836,13 +847,13 @@ export function CreateShortsModal({
                       label: `Browser English · Fast${cachedModels["Xenova/whisper-tiny.en"] ? " ✓" : " (~40MB)"}`,
                       hint: "Crisp & fast English only (downloads once)",
                     },
-                    { value: "groq", label: "Groq Whisper Large v3 (Instant)", hint: "5 min video finishes in ~5 sec · Best Tamil lyrics (free API key)" },
+                    { value: "groq", label: "Groq Whisper Large v3 (Instant)", hint: "5 min video in ~5 sec · Highest song lyrics accuracy (free API key)" },
                     { value: "openai", label: "OpenAI Whisper-1", hint: "Cloud transcription (API key)" },
                   ]}
                 />
               </div>
 
-              {(provider === "groq" || provider === "openai") && (
+              {(provider === "gemini" || provider === "groq" || provider === "openai") && (
                 <div className="flex items-center gap-1.5">
                   <KeyRound className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
                   <input
@@ -855,9 +866,25 @@ export function CreateShortsModal({
                         localStorage.setItem(`videocut_key_${provider}`, val);
                       } catch {}
                     }}
-                    placeholder={provider === "groq" ? "Groq API key (gsk_...)" : "OpenAI API key (sk-...)"}
-                    className="w-full rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
+                    placeholder={
+                      provider === "gemini"
+                        ? "Gemini API key (AIza...)"
+                        : provider === "groq"
+                          ? "Groq API key (gsk_...)"
+                          : "OpenAI API key (sk-...)"
+                    }
+                    className="flex-1 min-w-0 rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
                   />
+                  {provider === "gemini" && (
+                    <a
+                      href="https://aistudio.google.com/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 px-2 py-1 rounded-lg bg-[#f1f5f9] hover:bg-[#e2e8f0] text-[10.5px] font-semibold text-[#0f172a] whitespace-nowrap"
+                    >
+                      Get free key ↗
+                    </a>
+                  )}
                 </div>
               )}
 

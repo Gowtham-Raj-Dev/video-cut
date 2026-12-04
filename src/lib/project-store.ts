@@ -24,7 +24,7 @@ export interface KlapGenerationConfig {
   autoPost: AutoPostMode;
   captionStyle: CaptionStyle;
   audioTrack: number;
-  provider: "local" | "groq" | "openai";
+  provider: "local" | "gemini" | "groq" | "openai";
   modelId: WhisperModelId;
   apiKey: string;
 }
