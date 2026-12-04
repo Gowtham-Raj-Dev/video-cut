@@ -1,4 +1,4 @@
-import { Aspect, Seg } from "@/lib/editor";
+import { Aspect, Fit, Seg } from "@/lib/editor";
 import { CaptionStyle, SubtitleCue } from "@/lib/subtitles";
 import { AudioTrackInfo } from "@/lib/audio-detector";
 
@@ -13,6 +13,9 @@ export interface KlapGenerationConfig {
   clipCount: number | "auto";
   shortsLength: number | "auto";
   aspect: Aspect;
+  frameFit?: Fit;
+  bgColor?: string;
+  blurStrength?: number;
   captionsEnabled: boolean;
   introTitle: boolean;
   autoPost: AutoPostMode;

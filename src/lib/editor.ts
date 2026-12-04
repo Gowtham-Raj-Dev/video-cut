@@ -36,6 +36,15 @@ export interface Seg {
   hashtags?: string[];
   tags?: string[];
   favorite?: boolean;
+  /** Optional per-Short frame override (fill / blur / black or color bars + zoom/pan). */
+  frame?: {
+    fit: Fit;
+    bgColor: string;
+    blur: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+  };
 }
 
 export interface TextLayer {

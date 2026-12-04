@@ -27,9 +27,21 @@ type WorkerRequest =
     }
   | { type: "abort" };
 
+async function isModelCached(modelId: string): Promise<boolean> {
+  try {
+    if (typeof caches === "undefined") return false;
+    const cache = await caches.open("transformers-cache");
+    const keys = await cache.keys();
+    return keys.some((req) => req.url.includes(modelId) && req.url.includes(".onnx"));
+  } catch {
+    return false;
+  }
+}
+
 async function getTranscriber(modelId: string) {
   if (cachedPipeline && cachedModelId === modelId) return cachedPipeline;
 
+  const alreadyCached = await isModelCached(modelId);
   const hasWebGPU = typeof navigator !== "undefined" && "gpu" in navigator;
   let device: "webgpu" | "wasm" = "wasm";
   if (hasWebGPU) {
@@ -47,15 +59,16 @@ async function getTranscriber(modelId: string) {
         type: "download",
         file: p?.file ?? "",
         progress: Math.round(p.progress),
+        cached: alreadyCached,
       });
     }
   };
 
-  // Never use q4 decoder quantization — q4 degrades Tamil & Indic accuracy badly. Use q8 / fp32.
+  // Use consistent q8 weights across WebGPU and WASM so cached files are never downloaded twice.
   try {
     cachedPipeline = await pipeline("automatic-speech-recognition", modelId, {
       device,
-      dtype: device === "webgpu" ? { encoder_model: "fp32", decoder_model_merged: "q8" } : "q8",
+      dtype: "q8",
       progress_callback,
     } as any);
   } catch {

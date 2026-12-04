@@ -20,8 +20,10 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  ScanFace,
   Scissors,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -38,7 +40,7 @@ import {
   getLanguageLabel,
 } from "@/lib/ai-transcribe";
 import { AudioTrackInfo, parseMediaMetadata } from "@/lib/audio-detector";
-import { EditState, Seg, defaultEdit, exportEdit, sortedSegs } from "@/lib/editor";
+import { EditState, Fit, Seg, defaultEdit, exportEdit, sortedSegs } from "@/lib/editor";
 import { EmbedClip, UTUBEFLOW_TAB, UTUBEFLOW_URL, isAllowedParent, isEmbedRequested } from "@/lib/embed";
 import { extractAudioPreview } from "@/lib/ffmpeg-processor";
 import { formatBytes, formatTime } from "@/lib/formatters";
@@ -179,6 +181,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [activeSegIdx, setActiveSegIdx] = useState(0);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [frameEditorSegId, setFrameEditorSegId] = useState<string | null>(null);
+  const [autoFocusingId, setAutoFocusingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -575,16 +579,28 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
     setView("results");
   };
 
+  const resolveSegFrame = (project: SavedVideoProject, seg?: Seg) => ({
+    fit: seg?.frame?.fit ?? project.config.frameFit ?? "fill",
+    bgColor: seg?.frame?.bgColor ?? project.config.bgColor ?? "#000000",
+    blur: seg?.frame?.blur ?? project.config.blurStrength ?? 25,
+    zoom: seg?.frame?.zoom ?? project.reframe.zoom,
+    panX: seg?.frame?.panX ?? project.reframe.panX,
+    panY: seg?.frame?.panY ?? project.reframe.panY,
+  });
+
   const buildEditForSegs = (project: SavedVideoProject, segs: Seg[]): EditState => {
     const base = defaultEdit(project.duration);
+    const frame = resolveSegFrame(project, segs.length === 1 ? segs[0] : undefined);
     return {
       ...base,
       segs,
       aspect: project.config.aspect,
-      fit: "fill",
-      zoom: project.reframe.zoom,
-      panX: project.reframe.panX,
-      panY: project.reframe.panY,
+      fit: project.config.aspect === "original" ? "fill" : frame.fit,
+      bgColor: frame.bgColor,
+      blur: frame.blur,
+      zoom: frame.zoom,
+      panX: frame.panX,
+      panY: frame.panY,
       subtitles: project.cues,
       captionStyle: {
         ...project.config.captionStyle,
@@ -592,6 +608,103 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       },
       audioTrack: project.config.audioTrack,
     };
+  };
+
+  const updateSegFrame = async (
+    segId: string,
+    patch: Partial<NonNullable<Seg["frame"]>>,
+  ) => {
+    if (!activeProject) return;
+    const nextSegs = activeProject.segs.map((s) => {
+      if (s.id !== segId) return s;
+      const cur = resolveSegFrame(activeProject, s);
+      return { ...s, frame: { ...cur, ...patch } };
+    });
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    setClipExports((prev) => {
+      const copy = { ...prev };
+      delete copy[segId];
+      return copy;
+    });
+    await saveProject(nextProj);
+  };
+
+  const applyFrameToAllShorts = async (seg: Seg) => {
+    if (!activeProject) return;
+    const frame = resolveSegFrame(activeProject, seg);
+    const nextSegs = activeProject.segs.map((s) => ({ ...s, frame: { ...frame } }));
+    const nextProj: SavedVideoProject = {
+      ...activeProject,
+      segs: nextSegs,
+      reframe: { zoom: frame.zoom, panX: frame.panX, panY: frame.panY },
+      config: {
+        ...activeProject.config,
+        frameFit: frame.fit,
+        bgColor: frame.bgColor,
+        blurStrength: frame.blur,
+      },
+    };
+    setActiveProject(nextProj);
+    setClipExports({});
+    await saveProject(nextProj);
+  };
+
+  const cycleSegFrameFit = async (seg: Seg) => {
+    if (!activeProject) return;
+    const cur = resolveSegFrame(activeProject, seg);
+    if (cur.fit === "fill") {
+      await updateSegFrame(seg.id, { fit: "blur" });
+    } else if (cur.fit === "blur") {
+      await updateSegFrame(seg.id, { fit: "color", bgColor: "#000000" });
+    } else if (cur.fit === "color" && cur.bgColor.toLowerCase() === "#000000") {
+      await updateSegFrame(seg.id, { fit: "color", bgColor: "#1e293b" });
+    } else {
+      await updateSegFrame(seg.id, { fit: "fill" });
+    }
+  };
+
+  const autoCenterSpeakerForSeg = async (seg: Seg) => {
+    if (!activeVideoUrl) return;
+    setAutoFocusingId(seg.id);
+    try {
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.src = activeVideoUrl;
+      await new Promise<void>((resolve) => {
+        const to = setTimeout(resolve, 4000);
+        vid.onloadeddata = () => {
+          clearTimeout(to);
+          resolve();
+        };
+        vid.onerror = () => {
+          clearTimeout(to);
+          resolve();
+        };
+      });
+      if (vid.readyState >= 2) {
+        const seekAt = Math.min(seg.end, seg.start + Math.min(2, (seg.end - seg.start) * 0.25));
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            vid.removeEventListener("seeked", done);
+            resolve();
+          };
+          vid.addEventListener("seeked", done);
+          vid.currentTime = seekAt;
+          setTimeout(done, 2000);
+        });
+        const pan = await detectAutoReframePan(vid, 0);
+        await updateSegFrame(seg.id, {
+          fit: "fill",
+          zoom: pan.zoom,
+          panX: pan.panX,
+          panY: pan.panY,
+        });
+      }
+    } catch {} finally {
+      setAutoFocusingId(null);
+    }
   };
 
   const renderSingleShort = async (
@@ -1238,26 +1351,230 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   onMouseEnter={() => setActiveSegIdx(idx)}
                   className="py-8 first:pt-2 grid grid-cols-1 md:grid-cols-[265px_1fr] gap-6 lg:gap-10 items-start"
                 >
-                  {/* Left: 9:16 Live Preview + Direct Download & Post to YouTube */}
-                  <div className="w-full max-w-[265px] mx-auto md:mx-0 space-y-3">
-                    <ShortPreviewPlayer
-                      videoUrl={activeVideoUrl}
-                      langAudioUrl={langAudioUrl}
-                      videoWidth={activeProject.width}
-                      videoHeight={activeProject.height}
-                      seg={seg}
-                      partNo={rank}
-                      cues={activeProject.cues}
-                      captionStyle={{
-                        ...activeProject.config.captionStyle,
-                        enabled: activeProject.config.captionsEnabled,
-                      }}
-                      aspect={activeProject.config.aspect}
-                      reframe={activeProject.reframe}
-                      introTitle={activeProject.config.introTitle}
-                      favorite={seg.favorite}
-                      onToggleFavorite={() => toggleSegFavorite(seg.id)}
-                    />
+                  {/* Left: 9:16 Live Preview + Frame Style Controls + Direct Download & Post to YouTube */}
+                  <div className="w-full max-w-[265px] mx-auto md:mx-0 space-y-2.5">
+                    {(() => {
+                      const segFrame = resolveSegFrame(activeProject, seg);
+                      const frameOpen = frameEditorSegId === seg.id;
+                      return (
+                        <>
+                          <ShortPreviewPlayer
+                            videoUrl={activeVideoUrl}
+                            langAudioUrl={langAudioUrl}
+                            videoWidth={activeProject.width}
+                            videoHeight={activeProject.height}
+                            seg={seg}
+                            partNo={rank}
+                            cues={activeProject.cues}
+                            captionStyle={{
+                              ...activeProject.config.captionStyle,
+                              enabled: activeProject.config.captionsEnabled,
+                            }}
+                            aspect={activeProject.config.aspect}
+                            frame={segFrame}
+                            introTitle={activeProject.config.introTitle}
+                            favorite={seg.favorite}
+                            onToggleFavorite={() => toggleSegFavorite(seg.id)}
+                            onCycleFrameFit={() => cycleSegFrameFit(seg)}
+                          />
+
+                          {/* Quick 1-click Frame Style Strip (Auto Fill / Center+Blur / Black Bars / Color / Adjust) */}
+                          {activeProject.config.aspect !== "original" && (
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-1">
+                                {(
+                                  [
+                                    ["fill", "Fill"],
+                                    ["blur", "Blur"],
+                                    ["black", "Black"],
+                                    ["color", "Color"],
+                                  ] as const
+                                ).map(([key, lbl]) => {
+                                  const isActive =
+                                    key === "fill"
+                                      ? segFrame.fit === "fill"
+                                      : key === "blur"
+                                        ? segFrame.fit === "blur"
+                                        : key === "black"
+                                          ? segFrame.fit === "color" && segFrame.bgColor.toLowerCase() === "#000000"
+                                          : segFrame.fit === "color" && segFrame.bgColor.toLowerCase() !== "#000000";
+                                  return (
+                                    <button
+                                      key={key}
+                                      type="button"
+                                      onClick={() => {
+                                        if (key === "fill") updateSegFrame(seg.id, { fit: "fill" });
+                                        else if (key === "blur") updateSegFrame(seg.id, { fit: "blur" });
+                                        else if (key === "black") updateSegFrame(seg.id, { fit: "color", bgColor: "#000000" });
+                                        else {
+                                          updateSegFrame(seg.id, {
+                                            fit: "color",
+                                            bgColor: segFrame.bgColor.toLowerCase() === "#000000" ? "#1e293b" : segFrame.bgColor,
+                                          });
+                                          setFrameEditorSegId(seg.id);
+                                        }
+                                      }}
+                                      className={`flex-1 py-1 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                                        isActive
+                                          ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                          : "bg-[#f8fafc] text-[#475569] border-[#e5e7eb] hover:bg-[#f1f5f9]"
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  );
+                                })}
+
+                                <button
+                                  type="button"
+                                  onClick={() => setFrameEditorSegId((cur) => (cur === seg.id ? null : seg.id))}
+                                  title="Adjust frame zoom, pan, blur, or bar color"
+                                  className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                                    frameOpen
+                                      ? "bg-[#e2e8f0] text-[#0f172a] border-[#cbd5e1]"
+                                      : "bg-white text-[#475569] border-[#e5e7eb] hover:bg-[#f8fafc]"
+                                  }`}
+                                >
+                                  <SlidersHorizontal className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              {frameOpen && (
+                                <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-2.5 space-y-2 text-[11px]">
+                                  {segFrame.fit === "fill" && (
+                                    <>
+                                      <div className="space-y-1">
+                                        <div className="flex justify-between text-[#475569]">
+                                          <span>Zoom</span>
+                                          <span className="font-mono font-semibold text-[#0f172a]">{segFrame.zoom.toFixed(2)}×</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          min={1}
+                                          max={2.5}
+                                          step={0.05}
+                                          value={segFrame.zoom}
+                                          onChange={(e) => updateSegFrame(seg.id, { zoom: Number(e.target.value) })}
+                                          className="w-full"
+                                        />
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <div className="flex justify-between text-[#475569]">
+                                          <span>Left / Right</span>
+                                          <span className="font-mono font-semibold text-[#0f172a]">{Math.round(segFrame.panX * 100)}%</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          min={-100}
+                                          max={100}
+                                          step={5}
+                                          value={Math.round(segFrame.panX * 100)}
+                                          onChange={(e) => updateSegFrame(seg.id, { panX: Number(e.target.value) / 100 })}
+                                          className="w-full"
+                                        />
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <div className="flex justify-between text-[#475569]">
+                                          <span>Up / Down</span>
+                                          <span className="font-mono font-semibold text-[#0f172a]">{Math.round(segFrame.panY * 100)}%</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          min={-100}
+                                          max={100}
+                                          step={5}
+                                          value={Math.round(segFrame.panY * 100)}
+                                          onChange={(e) => updateSegFrame(seg.id, { panY: Number(e.target.value) / 100 })}
+                                          className="w-full"
+                                        />
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        disabled={autoFocusingId === seg.id}
+                                        onClick={() => autoCenterSpeakerForSeg(seg)}
+                                        className="w-full h-7 rounded-lg border border-[#e5e7eb] bg-white hover:bg-[#f1f5f9] text-[#0f172a] font-semibold inline-flex items-center justify-center gap-1.5"
+                                      >
+                                        {autoFocusingId === seg.id ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <ScanFace className="w-3 h-3" />
+                                        )}
+                                        Auto-center speaker
+                                      </button>
+                                    </>
+                                  )}
+
+                                  {segFrame.fit === "blur" && (
+                                    <div className="space-y-1">
+                                      <div className="flex justify-between text-[#475569]">
+                                        <span>Top/Bottom Blur</span>
+                                        <span className="font-mono font-semibold text-[#0f172a]">{segFrame.blur}px</span>
+                                      </div>
+                                      <input
+                                        type="range"
+                                        min={5}
+                                        max={60}
+                                        step={1}
+                                        value={segFrame.blur}
+                                        onChange={(e) => updateSegFrame(seg.id, { blur: Number(e.target.value) })}
+                                        className="w-full"
+                                      />
+                                    </div>
+                                  )}
+
+                                  {segFrame.fit === "color" && (
+                                    <div className="space-y-1.5">
+                                      <span className="block text-[#475569] font-medium">Top/Bottom Bar Color</span>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        {["#000000", "#0f172a", "#1e293b", "#ffffff", "#450a0a", "#172554"].map((col) => (
+                                          <button
+                                            key={col}
+                                            type="button"
+                                            onClick={() => updateSegFrame(seg.id, { bgColor: col })}
+                                            className={`w-6 h-6 rounded-md border ${
+                                              segFrame.bgColor.toLowerCase() === col
+                                                ? "ring-2 ring-[#0f172a]"
+                                                : "border-[#cbd5e1]"
+                                            }`}
+                                            style={{ backgroundColor: col }}
+                                            aria-label={`Color ${col}`}
+                                          />
+                                        ))}
+                                        <label
+                                          title="Pick custom color"
+                                          className="relative w-6 h-6 rounded-md border border-[#cbd5e1] overflow-hidden cursor-pointer flex items-center justify-center bg-white text-[10px] font-bold text-[#0f172a]"
+                                        >
+                                          +
+                                          <input
+                                            type="color"
+                                            value={segFrame.bgColor}
+                                            onChange={(e) => updateSegFrame(seg.id, { bgColor: e.target.value })}
+                                            className="absolute -inset-2 w-10 h-10 opacity-0 cursor-pointer"
+                                          />
+                                        </label>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {activeProject.segs.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => applyFrameToAllShorts(seg)}
+                                      className="w-full h-7 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white font-semibold text-[10.5px]"
+                                    >
+                                      Apply frame to all {activeProject.segs.length} Shorts
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {/* Individual Download + Post to YouTube buttons */}
                     <div className="grid grid-cols-2 gap-2">

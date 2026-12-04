@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Heart, Pause, Play, Volume2, VolumeX } from "lucide-react";
-import { Aspect, EditState, Seg, defaultEdit, drawFrame, outputDims, srcToOut } from "@/lib/editor";
+import { Aspect, EditState, Fit, Seg, defaultEdit, drawFrame, outputDims, srcToOut } from "@/lib/editor";
 import { CaptionStyle, SubtitleCue } from "@/lib/subtitles";
 import { formatTime } from "@/lib/formatters";
 
@@ -16,10 +16,18 @@ export interface ShortPreviewPlayerProps {
   cues: SubtitleCue[];
   captionStyle: CaptionStyle;
   aspect: Aspect;
-  reframe: { zoom: number; panX: number; panY: number };
+  frame: {
+    fit: Fit;
+    bgColor: string;
+    blur: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+  };
   introTitle: boolean;
   favorite?: boolean;
   onToggleFavorite?: () => void;
+  onCycleFrameFit?: () => void;
 }
 
 export function ShortPreviewPlayer({
@@ -32,10 +40,11 @@ export function ShortPreviewPlayer({
   cues,
   captionStyle,
   aspect,
-  reframe,
+  frame,
   introTitle,
   favorite,
   onToggleFavorite,
+  onCycleFrameFit,
 }: ShortPreviewPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const langRef = useRef<HTMLAudioElement>(null);
@@ -55,10 +64,12 @@ export function ShortPreviewPlayer({
       ...base,
       segs: [seg],
       aspect,
-      fit: aspect === "original" ? "fill" : "fill",
-      zoom: reframe.zoom,
-      panX: reframe.panX,
-      panY: reframe.panY,
+      fit: aspect === "original" ? "fill" : frame.fit,
+      bgColor: frame.bgColor,
+      blur: frame.blur,
+      zoom: frame.zoom,
+      panX: frame.panX,
+      panY: frame.panY,
       subtitles: cues,
       captionStyle,
       texts:
@@ -79,7 +90,7 @@ export function ShortPreviewPlayer({
             ]
           : [],
     };
-  }, [seg, aspect, reframe, cues, captionStyle, introTitle, clipDur]);
+  }, [seg, aspect, frame, cues, captionStyle, introTitle, clipDur]);
 
   const drawCurrent = useCallback(() => {
     const v = videoRef.current;
@@ -185,6 +196,15 @@ export function ShortPreviewPlayer({
           ? "aspect-[4/5]"
           : "aspect-video";
 
+  const fitLabel =
+    frame.fit === "blur"
+      ? "Blur"
+      : frame.fit === "color"
+        ? frame.bgColor.toLowerCase() === "#000000"
+          ? "Black"
+          : "Color"
+        : "Fill";
+
   return (
     <div className={`relative w-full ${aspectClass} rounded-2xl overflow-hidden bg-[#0a0a0a] border border-[#e5e7eb] shadow-sm select-none group`}>
       {videoUrl && (
@@ -227,9 +247,23 @@ export function ShortPreviewPlayer({
           <Heart className={`w-4 h-4 ${favorite ? "fill-rose-500 text-rose-500" : ""}`} />
         </button>
 
-        <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white font-mono text-[10px] font-medium">
-          {aspect === "original" ? "Original" : aspect} · {formatTime(clipDur)}
-        </span>
+        {aspect !== "original" && onCycleFrameFit ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCycleFrameFit();
+            }}
+            title="Click to switch frame style (Auto Fill → Blur → Black → Color)"
+            className="pointer-events-auto px-2.5 py-0.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-sm text-white font-mono text-[10px] font-medium transition-colors"
+          >
+            {aspect} · {fitLabel} · {formatTime(clipDur)}
+          </button>
+        ) : (
+          <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white font-mono text-[10px] font-medium">
+            {aspect === "original" ? "Original" : aspect} · {formatTime(clipDur)}
+          </span>
+        )}
       </div>
 
       {/* Center play icon when paused */}

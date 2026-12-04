@@ -396,7 +396,11 @@ function runWorkerTranscribe(
         if (typeof d.progress === "number") onProgress?.(d.progress);
       } else if (d?.type === "download") {
         onProgress?.(d.progress);
-        onStatus?.(`Downloading speech model (${d.progress}%)…`);
+        onStatus?.(
+          d.cached
+            ? `Loading cached speech model (${d.progress}%)…`
+            : `Downloading speech model (${d.progress}% · one-time)…`,
+        );
       } else if (d?.type === "partial") {
         onProgress?.(d.progress);
         const langHint = d.detectedLanguage ? ` · ${getLanguageLabel(d.detectedLanguage)}` : "";

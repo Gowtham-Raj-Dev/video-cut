@@ -23,7 +23,7 @@ import { CustomSelect } from "@/components/CustomSelect";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
 import { estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
-import { Aspect } from "@/lib/editor";
+import { Aspect, Fit } from "@/lib/editor";
 import { formatTime } from "@/lib/formatters";
 import {
   AutoPostMode,
@@ -219,9 +219,13 @@ export function CreateShortsModal({
   const [shortsLength, setShortsLength] = useState<number | "auto">(initialConfig?.shortsLength ?? "auto");
   const [customLen, setCustomLen] = useState(30);
   const [aspect, setAspect] = useState<Aspect>(initialConfig?.aspect ?? "9:16");
+  const [frameFit, setFrameFit] = useState<Fit>(initialConfig?.frameFit ?? "fill");
+  const [bgColor, setBgColor] = useState<string>(initialConfig?.bgColor ?? "#000000");
+  const [blurStrength, setBlurStrength] = useState<number>(initialConfig?.blurStrength ?? 25);
   const [captionsEnabled, setCaptionsEnabled] = useState(initialConfig?.captionsEnabled ?? true);
   const [introTitle, setIntroTitle] = useState(initialConfig?.introTitle ?? true);
   const [autoPost, setAutoPost] = useState<AutoPostMode>(initialConfig?.autoPost ?? "off");
+  const [cachedModels, setCachedModels] = useState<Record<string, boolean>>({});
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [autoPostMenuOpen, setAutoPostMenuOpen] = useState(false);
@@ -233,6 +237,28 @@ export function CreateShortsModal({
       if (saved) setApiKey(saved);
     } catch {}
   }, [provider]);
+
+  useEffect(() => {
+    if (!open || typeof caches === "undefined") return;
+    caches
+      .open("transformers-cache")
+      .then((cache) => cache.keys())
+      .then((keys) => {
+        const urls = keys.map((k) => k.url);
+        const ids: WhisperModelId[] = [
+          "Xenova/whisper-base",
+          "Xenova/whisper-small",
+          "Xenova/whisper-tiny",
+          "Xenova/whisper-tiny.en",
+        ];
+        const map: Record<string, boolean> = {};
+        for (const id of ids) {
+          map[id] = urls.some((u) => u.includes(id) && u.includes(".onnx"));
+        }
+        setCachedModels(map);
+      })
+      .catch(() => {});
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -250,6 +276,13 @@ export function CreateShortsModal({
   const handleLanguageChange = (lang: string) => {
     setSourceLanguage(lang);
     if (provider === "local") {
+      try {
+        const saved = localStorage.getItem(`videocut_lang_model_${lang}`) as WhisperModelId | null;
+        if (saved) {
+          setModelId(saved);
+          return;
+        }
+      } catch {}
       setModelId(pickDefaultWhisperModel(lang));
     }
   };
@@ -273,10 +306,18 @@ export function CreateShortsModal({
       return;
     }
     setProvider("local");
-    if (val === "local-small") setModelId("Xenova/whisper-small");
-    else if (val === "local-tiny") setModelId("Xenova/whisper-tiny");
-    else if (val === "local-tiny-en") setModelId("Xenova/whisper-tiny.en");
-    else setModelId("Xenova/whisper-base");
+    const nextModel: WhisperModelId =
+      val === "local-small"
+        ? "Xenova/whisper-small"
+        : val === "local-tiny"
+          ? "Xenova/whisper-tiny"
+          : val === "local-tiny-en"
+            ? "Xenova/whisper-tiny.en"
+            : "Xenova/whisper-base";
+    setModelId(nextModel);
+    try {
+      localStorage.setItem(`videocut_lang_model_${sourceLanguage}`, nextModel);
+    } catch {}
   };
 
   const estimatedTotal = useMemo(() => {
@@ -312,6 +353,9 @@ export function CreateShortsModal({
       clipCount: clipCount === "auto" ? "auto" : Math.max(1, Math.min(50, clipCount)),
       shortsLength: shortsLength === "auto" ? "auto" : Math.max(10, Math.min(180, shortsLength)),
       aspect,
+      frameFit,
+      bgColor,
+      blurStrength,
       captionsEnabled: resolvedStyle.enabled,
       introTitle: mode === "shorts" ? introTitle : false,
       autoPost,
@@ -527,10 +571,23 @@ export function CreateShortsModal({
               </div>
             </div>
 
-            {/* Compact Voice Engine Selector (never bloats modal height) */}
+            {/* Compact Voice Engine Selector (with cached status) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-semibold text-[#475569]">Voice AI</span>
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
+                  Voice AI
+                  {provider === "local" && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold ${
+                        cachedModels[modelId]
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-[#f1f5f9] text-[#64748b]"
+                      }`}
+                    >
+                      {cachedModels[modelId] ? "Cached ✓" : "1-time DL"}
+                    </span>
+                  )}
+                </span>
                 <CustomSelect
                   variant="inline"
                   align="right"
@@ -539,10 +596,26 @@ export function CreateShortsModal({
                   value={engineOptionValue}
                   onChange={handleEngineOptionChange}
                   options={[
-                    { value: "local-base", label: "Browser Base (~75MB)", hint: "Free · Good Tamil & multi-language" },
-                    { value: "local-small", label: "Browser Small (~240MB)", hint: "Free · Higher Tamil & Indic accuracy" },
-                    { value: "local-tiny", label: "Browser Tiny (~40MB)", hint: "Free · Fastest scan" },
-                    { value: "local-tiny-en", label: "Browser English (~40MB)", hint: "Free · Crisp English only" },
+                    {
+                      value: "local-base",
+                      label: `Browser Base${cachedModels["Xenova/whisper-base"] ? " ✓" : " (~75MB)"}`,
+                      hint: "Free · Tamil, Hindi, Kannada, Telugu (downloads once)",
+                    },
+                    {
+                      value: "local-small",
+                      label: `Browser Small${cachedModels["Xenova/whisper-small"] ? " ✓" : " (~240MB)"}`,
+                      hint: "Free · Highest Tamil accuracy (downloads once)",
+                    },
+                    {
+                      value: "local-tiny",
+                      label: `Browser Tiny${cachedModels["Xenova/whisper-tiny"] ? " ✓" : " (~40MB)"}`,
+                      hint: "Free · Fastest scan (downloads once)",
+                    },
+                    {
+                      value: "local-tiny-en",
+                      label: `Browser English${cachedModels["Xenova/whisper-tiny.en"] ? " ✓" : " (~40MB)"}`,
+                      hint: "Free · Crisp English only (downloads once)",
+                    },
                     { value: "groq", label: "Groq Whisper Large v3", hint: "Fastest & most accurate Tamil (API key)" },
                     { value: "openai", label: "OpenAI Whisper-1", hint: "Cloud transcription (API key)" },
                   ]}
@@ -658,7 +731,7 @@ export function CreateShortsModal({
                     ))}
                   </div>
 
-                  {/* Caption Font Picker */}
+                  {/* Caption Font + Frame Style Row */}
                   <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#e2e8f0]">
                     <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
                       <Type className="w-3.5 h-3.5" /> Caption font
@@ -678,6 +751,65 @@ export function CreateShortsModal({
                       }))}
                     />
                   </div>
+
+                  {aspect !== "original" && (
+                    <div className="pt-1.5 border-t border-[#e2e8f0] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-semibold text-[#475569]">Frame layout ({aspect})</span>
+                        <div className="flex items-center gap-1">
+                          {(
+                            [
+                              ["fill", "Auto Fill", "#000000"],
+                              ["blur", "Center + Blur", "#000000"],
+                              ["color", "Black Bars", "#000000"],
+                            ] as const
+                          ).map(([fitVal, lbl, col]) => {
+                            const active =
+                              fitVal === "color"
+                                ? frameFit === "color" && bgColor.toLowerCase() === "#000000"
+                                : frameFit === fitVal;
+                            return (
+                              <button
+                                key={lbl}
+                                type="button"
+                                onClick={() => {
+                                  setFrameFit(fitVal);
+                                  if (fitVal === "color") setBgColor(col);
+                                }}
+                                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                                  active
+                                    ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                    : "bg-white text-[#334155] border-[#e5e7eb] hover:bg-[#f8fafc]"
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            );
+                          })}
+                          <label
+                            title="Center original + custom color bars"
+                            className={`relative w-6 h-6 rounded-lg border overflow-hidden cursor-pointer flex items-center justify-center ${
+                              frameFit === "color" && bgColor.toLowerCase() !== "#000000"
+                                ? "ring-2 ring-[#0f172a]"
+                                : "border-[#cbd5e1]"
+                            }`}
+                            style={{ backgroundColor: frameFit === "color" ? bgColor : "#1e293b" }}
+                          >
+                            <input
+                              type="color"
+                              value={bgColor}
+                              onChange={(e) => {
+                                setFrameFit("color");
+                                setBgColor(e.target.value);
+                              }}
+                              className="absolute -inset-2 w-10 h-10 opacity-0 cursor-pointer"
+                            />
+                            <span className="text-[9px] font-bold text-white drop-shadow">+</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="space-y-2">
@@ -846,7 +978,7 @@ export function CreateShortsModal({
                           value={
                             clipCount === "auto"
                               ? "auto"
-                              : [3, 5, 10, 15, 20].includes(clipCount)
+                              : [1, 3, 5, 10, 15, 20].includes(clipCount)
                                 ? String(clipCount)
                                 : "custom"
                           }
@@ -857,6 +989,7 @@ export function CreateShortsModal({
                           }}
                           options={[
                             { value: "auto", label: "Auto" },
+                            { value: "1", label: "1 short", hint: "Single Short only" },
                             { value: "3", label: "3 shorts" },
                             { value: "5", label: "5 shorts" },
                             { value: "10", label: "10 shorts" },
@@ -866,7 +999,7 @@ export function CreateShortsModal({
                           ]}
                         />
                       </div>
-                      {clipCount !== "auto" && ![3, 5, 10, 15, 20].includes(clipCount) && (
+                      {clipCount !== "auto" && ![1, 3, 5, 10, 15, 20].includes(clipCount) && (
                         <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
                           <span className="text-[11px] text-[#64748b]">Exact count (1–50):</span>
                           <input
