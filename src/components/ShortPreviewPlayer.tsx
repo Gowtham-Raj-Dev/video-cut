@@ -168,6 +168,7 @@ export function ShortPreviewPlayer({
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !videoUrl) return;
+    setReady(false);
     const seekInitial = () => {
       try {
         v.currentTime = Math.min(seg.start + 0.15, seg.end);
@@ -214,6 +215,7 @@ export function ShortPreviewPlayer({
           preload="auto"
           playsInline
           onLoadedData={drawCurrent}
+          onCanPlay={drawCurrent}
           onSeeked={drawCurrent}
           className="fixed top-0 -left-[9999px] w-px h-px opacity-0 pointer-events-none"
           aria-hidden

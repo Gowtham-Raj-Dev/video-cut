@@ -171,6 +171,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [genStep, setGenStep] = useState("");
   const [genProgress, setGenProgress] = useState(0);
   const [genError, setGenError] = useState("");
+  const [aiNotice, setAiNotice] = useState("");
   const genCancelled = useRef(false);
 
   // Active project in Results view
@@ -376,6 +377,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
     setModalOpen(false);
     setGenerating(true);
     setGenError("");
+    setAiNotice("");
     setGenProgress(4);
     setGenStep("Extracting audio track…");
     genCancelled.current = false;
@@ -385,14 +387,21 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       let audioSamples: Float32Array | undefined;
       let detectedLanguage = config.sourceLanguage !== "auto" ? config.sourceLanguage : undefined;
 
-      // 1. Extract mono 16kHz audio
-      audioSamples = await extractMonoAudio16k(file, config.audioTrack, (s) => setGenStep(s));
+      // 1. Extract mono 16kHz audio (non-fatal fallback so Shorts still cut if audio decode fails)
+      try {
+        audioSamples = await extractMonoAudio16k(file, config.audioTrack, (s) => setGenStep(s));
+      } catch (audioErr: any) {
+        console.warn("Audio extraction fallback:", audioErr);
+      }
       if (genCancelled.current) throw new Error("Cancelled");
       setGenProgress(15);
 
-      // 2. Voice transcription (unless pure Reframe mode with captions off)
-      if (config.mode !== "reframe") {
-        // Transcribe 100% of videos up to 15 minutes so every part has full captions; only window very long videos (>15 min).
+      // 2. Voice transcription (skip if pure Reframe or Captions=Off in continuous mode; non-fatal if CDN fails)
+      const needsVoiceAi =
+        config.mode === "captions" ||
+        (config.mode === "shorts" && (config.captionsEnabled || config.moments === "best"));
+
+      if (needsVoiceAi && audioSamples && audioSamples.length > 0) {
         const wantWindows =
           config.mode === "shorts" &&
           config.moments === "best" &&
@@ -411,21 +420,29 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             : "Detecting language & understanding voice…",
         );
 
-        const tr = await autoTranscribeVideo({
-          file,
-          audioTrack: config.audioTrack,
-          language: config.sourceLanguage,
-          modelId: config.modelId,
-          provider: config.provider,
-          apiKey: config.apiKey,
-          maxWordsPerLine: config.captionStyle.maxWordsPerLine,
-          audioSamples,
-          windows,
-          onStatus: (s) => setGenStep(s),
-          onProgress: (p) => setGenProgress(15 + Math.round(p * 0.65)),
-        });
-        cues = tr.cues;
-        if (tr.detectedLanguage) detectedLanguage = tr.detectedLanguage;
+        try {
+          const tr = await autoTranscribeVideo({
+            file,
+            audioTrack: config.audioTrack,
+            language: config.sourceLanguage,
+            modelId: config.modelId,
+            provider: config.provider,
+            apiKey: config.apiKey,
+            maxWordsPerLine: config.captionStyle.maxWordsPerLine,
+            audioSamples,
+            windows,
+            onStatus: (s) => setGenStep(s),
+            onProgress: (p) => setGenProgress(15 + Math.round(p * 0.65)),
+          });
+          cues = tr.cues;
+          if (tr.detectedLanguage) detectedLanguage = tr.detectedLanguage;
+        } catch (aiErr: any) {
+          if (genCancelled.current) throw new Error("Cancelled");
+          const msg = String(aiErr?.message || "Speech model could not be loaded");
+          setAiNotice(
+            `Voice AI skipped (${msg}) — Shorts were generated using audio energy & framing. You can still adjust frames, download, post to UTubeFlow, or retry Voice AI.`,
+          );
+        }
       }
 
       if (genCancelled.current) throw new Error("Cancelled");
@@ -1300,6 +1317,19 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   style={{ width: `${Math.max(4, batchPct)}%` }}
                 />
               </div>
+            </div>
+          )}
+
+          {aiNotice && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2">
+              <span>{aiNotice}</span>
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 shrink-0"
+              >
+                Retry Voice AI
+              </button>
             </div>
           )}
 

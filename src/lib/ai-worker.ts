@@ -65,18 +65,33 @@ async function getTranscriber(modelId: string) {
   };
 
   // Use consistent q8 weights across WebGPU and WASM so cached files are never downloaded twice.
+  const loadWithHost = async (host: string) => {
+    env.remoteHost = host;
+    try {
+      return await pipeline("automatic-speech-recognition", modelId, {
+        device,
+        dtype: "q8",
+        progress_callback,
+      } as any);
+    } catch {
+      return await pipeline("automatic-speech-recognition", modelId, {
+        device: "wasm",
+        dtype: "q8",
+        progress_callback,
+      } as any);
+    }
+  };
+
   try {
-    cachedPipeline = await pipeline("automatic-speech-recognition", modelId, {
-      device,
-      dtype: "q8",
-      progress_callback,
-    } as any);
-  } catch {
-    cachedPipeline = await pipeline("automatic-speech-recognition", modelId, {
-      device: "wasm",
-      dtype: "q8",
-      progress_callback,
-    } as any);
+    cachedPipeline = await loadWithHost("https://huggingface.co/");
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (/fetch|network|failed/i.test(msg)) {
+      // Retry via HuggingFace mirror if primary CDN is blocked or unreachable
+      cachedPipeline = await loadWithHost("https://hf-mirror.com/");
+    } else {
+      throw err;
+    }
   }
 
   cachedModelId = modelId;

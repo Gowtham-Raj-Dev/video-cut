@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AudioLines,
@@ -23,7 +23,7 @@ import { CustomSelect } from "@/components/CustomSelect";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
 import { estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
-import { Aspect, Fit } from "@/lib/editor";
+import { Aspect, Fit, defaultEdit, drawFrame, outputDims } from "@/lib/editor";
 import { formatTime } from "@/lib/formatters";
 import {
   AutoPostMode,
@@ -43,6 +43,7 @@ import {
   CaptionStyle,
   defaultCaptionStyle,
   resolveCaptionFontFamily,
+  syncWordsTiming,
 } from "@/lib/subtitles";
 
 export interface CreateShortsModalProps {
@@ -112,7 +113,7 @@ function CaptionStyleCard({
     <button
       type="button"
       onClick={onClick}
-      className={`group relative h-[54px] rounded-xl px-2 py-1 flex flex-col items-center justify-center text-center transition-all overflow-hidden ${
+      className={`group relative h-[52px] rounded-xl px-2 py-1 flex flex-col items-center justify-center text-center transition-all overflow-hidden ${
         active
           ? "bg-[#eff6ff] border-2 border-[#2563eb] shadow-[0_0_0_2px_rgba(37,99,235,0.12)]"
           : "bg-[#edf0f5] border border-transparent hover:border-[#cbd5e1] hover:bg-[#e5e9f0]"
@@ -230,6 +231,11 @@ export function CreateShortsModal({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [autoPostMenuOpen, setAutoPostMenuOpen] = useState(false);
 
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [thumbDims, setThumbDims] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const [thumbVersion, setThumbVersion] = useState(0);
+
   useEffect(() => {
     setCustomTemplates(loadCustomTemplates());
     try {
@@ -259,6 +265,122 @@ export function CreateShortsModal({
       })
       .catch(() => {});
   }, [open]);
+
+  // Decode thumbnail into an offscreen canvas so we can render a real live Shorts preview
+  useEffect(() => {
+    if (!open) return;
+    if (!thumbnailUrl) {
+      const c = document.createElement("canvas");
+      c.width = 640;
+      c.height = 360;
+      const ctx = c.getContext("2d");
+      if (ctx) {
+        const grad = ctx.createLinearGradient(0, 0, 640, 360);
+        grad.addColorStop(0, "#1e293b");
+        grad.addColorStop(1, "#0f172a");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 640, 360);
+      }
+      thumbCanvasRef.current = c;
+      setThumbDims({ w: 640, h: 360 });
+      setThumbVersion((v) => v + 1);
+      return;
+    }
+
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      if (!alive) return;
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth || 640;
+      c.height = img.naturalHeight || 360;
+      const ctx = c.getContext("2d");
+      if (ctx) ctx.drawImage(img, 0, 0, c.width, c.height);
+      thumbCanvasRef.current = c;
+      setThumbDims({ w: c.width, h: c.height });
+      setThumbVersion((v) => v + 1);
+    };
+    img.src = thumbnailUrl;
+    return () => {
+      alive = false;
+    };
+  }, [open, thumbnailUrl]);
+
+  // Redraw live Shorts frame + caption preview whenever frame, ratio, language, font, or style changes
+  useEffect(() => {
+    const c = previewCanvasRef.current;
+    const src = thumbCanvasRef.current;
+    if (!open || !c || !src) return;
+
+    const sampleLine =
+      sourceLanguage === "tamil"
+        ? "வணக்கம் தமிழ் ஷார்ட்ஸ்"
+        : sourceLanguage === "hindi"
+          ? "नमस्ते वायरल शॉर्ट्स"
+          : sourceLanguage === "telugu"
+            ? "హలో తెలుగు షార్ట్స్"
+            : sourceLanguage === "kannada"
+              ? "ನಮಸ್ಕಾರ ಕನ್ನಡ ಶಾರ್ಟ್ಸ್"
+              : "THE QUICK BROWN FOX";
+
+    const edit = defaultEdit(5);
+    edit.aspect = aspect;
+    edit.fit = aspect === "original" ? "fill" : frameFit;
+    edit.bgColor = bgColor;
+    edit.blur = blurStrength;
+    edit.captionStyle = {
+      ...captionStyle,
+      enabled: mode !== "reframe" && (mode === "captions" || captionsEnabled),
+    };
+    edit.subtitles = [
+      {
+        id: "preview",
+        start: 0,
+        end: 5,
+        text: sampleLine,
+        words: syncWordsTiming(sampleLine, 0, 5),
+      },
+    ];
+    if (mode === "shorts" && introTitle) {
+      edit.texts = [
+        {
+          id: "intro",
+          text: file.name.replace(/\.[^/.]+$/, "").slice(0, 26) || "Viral Short",
+          x: 0.5,
+          y: 0.14,
+          size: 4.5,
+          color: "#ffffff",
+          style: "box",
+          bold: true,
+          from: 0,
+          to: 5,
+        },
+      ];
+    }
+
+    const { W, H } = outputDims(edit, thumbDims.w, thumbDims.h, 320);
+    if (c.width !== W || c.height !== H) {
+      c.width = W;
+      c.height = H;
+    }
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    drawFrame(ctx, src, thumbDims.w, thumbDims.h, W, H, edit, 1.8, 1);
+  }, [
+    open,
+    thumbDims,
+    thumbVersion,
+    aspect,
+    frameFit,
+    bgColor,
+    blurStrength,
+    captionStyle,
+    captionsEnabled,
+    introTitle,
+    mode,
+    sourceLanguage,
+    file.name,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -320,6 +442,19 @@ export function CreateShortsModal({
     } catch {}
   };
 
+  const cycleFrameInModal = () => {
+    if (aspect === "original") return;
+    if (frameFit === "fill") setFrameFit("blur");
+    else if (frameFit === "blur") {
+      setFrameFit("color");
+      setBgColor("#000000");
+    } else if (frameFit === "color" && bgColor.toLowerCase() === "#000000") {
+      setBgColor("#1e293b");
+    } else {
+      setFrameFit("fill");
+    }
+  };
+
   const estimatedTotal = useMemo(() => {
     if (mode !== "shorts") return 1;
     if (clipCount !== "auto") return clipCount;
@@ -368,6 +503,16 @@ export function CreateShortsModal({
   };
 
   const isWide = mode !== "reframe";
+  const fitBadge =
+    aspect === "original"
+      ? "Original"
+      : frameFit === "blur"
+        ? "Center + Blur"
+        : frameFit === "color"
+          ? bgColor.toLowerCase() === "#000000"
+            ? "Black Bars"
+            : "Color Bars"
+          : "Auto Fill";
 
   return createPortal(
     <div
@@ -381,7 +526,7 @@ export function CreateShortsModal({
     >
       <div
         className={`relative w-full ${
-          isWide ? "max-w-[780px]" : "max-w-[440px]"
+          isWide ? "max-w-[820px]" : "max-w-[460px]"
         } rounded-[24px] bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] p-4 sm:p-5 text-[#111827] animate-scale-in`}
       >
         {/* Compact Top Header */}
@@ -457,76 +602,130 @@ export function CreateShortsModal({
           </button>
         </div>
 
-        {/* Single-Screen Body: Left = Video + Languages + Engine | Right = Caption Templates & Fonts */}
+        {/* Single-Screen Body: Left = Live Shorts Preview + Frame + Cut Mode | Right = Language + Captions + Fonts */}
         <div
-          className={`mt-4 grid gap-4 items-start ${
-            isWide ? "grid-cols-1 md:grid-cols-[310px_1fr]" : "grid-cols-1"
+          className={`mt-3.5 grid gap-4 items-start ${
+            isWide ? "grid-cols-1 md:grid-cols-[270px_1fr]" : "grid-cols-1"
           }`}
         >
-          {/* LEFT COLUMN */}
-          <div className="space-y-3">
-            {/* Compact Thumbnail */}
-            <div className="relative w-full aspect-video max-h-[146px] rounded-xl overflow-hidden bg-[#0a0a0a] border border-[#e5e7eb]">
-              {thumbnailUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={thumbnailUrl} alt={file.name} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[11px] text-white/60">
-                  Video Preview
-                </div>
-              )}
-              <span className="absolute left-2 bottom-2 max-w-[70%] truncate px-2 py-0.5 rounded-md bg-black/70 text-white text-[10.5px] font-medium">
-                {file.name}
-              </span>
-              <span className="absolute right-2 bottom-2 px-1.5 py-0.5 rounded-md bg-black/75 text-white font-mono text-[10.5px] font-semibold">
-                {formatTime(duration)}
-              </span>
+          {/* LEFT COLUMN: Live Shorts Preview + Click-to-Adjust Frame + Cut Mode */}
+          <div className="space-y-2.5">
+            <div className="relative rounded-2xl bg-[#0f172a] border border-[#e5e7eb] p-2 flex flex-col items-center justify-center overflow-hidden">
+              <div className="relative flex items-center justify-center h-[210px] w-full">
+                <canvas
+                  ref={previewCanvasRef}
+                  onClick={cycleFrameInModal}
+                  title={aspect === "original" ? "Preview" : "Click to adjust frame (Fill → Blur → Black → Color)"}
+                  className="max-h-[206px] max-w-full w-auto h-auto rounded-lg shadow-md cursor-pointer"
+                />
+              </div>
+
+              <div className="w-full flex items-center justify-between gap-2 pt-1.5 text-[10.5px] text-white/80 font-mono px-1">
+                <button
+                  type="button"
+                  onClick={cycleFrameInModal}
+                  className="px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-sans font-semibold text-[10px] transition-colors"
+                >
+                  {aspect} · {fitBadge}
+                </button>
+                <span>{formatTime(duration)}</span>
+              </div>
             </div>
 
-            {/* Explicit Cut Mode Question: Full Video (0s missed) vs Auto Viral Cuts */}
-            {mode === "shorts" && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[#475569]">How to cut?</span>
-                  <span className="text-[10.5px] font-medium text-[#64748b]">
-                    {moments === "continuous" ? "100% video · 0s missed" : "Best highlight clips"}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setMoments("best")}
-                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
-                      moments === "best"
-                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
-                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
-                    }`}
-                  >
-                    <span className="block text-[11.5px] font-semibold leading-tight">Auto Viral Cuts</span>
-                    <span className={`block text-[10px] leading-tight mt-0.5 ${moments === "best" ? "text-white/75" : "text-[#64748b]"}`}>
-                      Top hook moments
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMoments("continuous")}
-                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
-                      moments === "continuous"
-                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
-                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
-                    }`}
-                  >
-                    <span className="block text-[11.5px] font-semibold leading-tight">Full Video (0s miss)</span>
-                    <span className={`block text-[10px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
-                      All {formatTime(duration)} into Shorts
-                    </span>
-                  </button>
-                </div>
+            {/* Frame Layout quick buttons */}
+            {aspect !== "original" && (
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ["fill", "Fill"],
+                    ["blur", "Blur"],
+                    ["color", "Black"],
+                  ] as const
+                ).map(([fitVal, lbl]) => {
+                  const active =
+                    fitVal === "color"
+                      ? frameFit === "color" && bgColor.toLowerCase() === "#000000"
+                      : frameFit === fitVal;
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => {
+                        setFrameFit(fitVal);
+                        if (fitVal === "color") setBgColor("#000000");
+                      }}
+                      className={`flex-1 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        active
+                          ? "bg-[#0f172a] text-white border-[#0f172a]"
+                          : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:bg-[#f1f5f9]"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+                <label
+                  title="Center original + custom color bars"
+                  className={`relative w-7 h-[26px] rounded-lg border overflow-hidden cursor-pointer flex items-center justify-center shrink-0 ${
+                    frameFit === "color" && bgColor.toLowerCase() !== "#000000"
+                      ? "ring-2 ring-[#0f172a]"
+                      : "border-[#cbd5e1]"
+                  }`}
+                  style={{ backgroundColor: frameFit === "color" ? bgColor : "#1e293b" }}
+                >
+                  <input
+                    type="color"
+                    value={bgColor}
+                    onChange={(e) => {
+                      setFrameFit("color");
+                      setBgColor(e.target.value);
+                    }}
+                    className="absolute -inset-2 w-10 h-10 opacity-0 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-bold text-white drop-shadow">+</span>
+                </label>
               </div>
             )}
 
-            {/* Separate Language Pills */}
-            <div className="space-y-1.5">
+            {/* Explicit Cut Mode Question */}
+            {mode === "shorts" && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMoments("best")}
+                  className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                    moments === "best"
+                      ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                      : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
+                  }`}
+                >
+                  <span className="block text-[11px] font-semibold leading-tight">Auto Viral Cuts</span>
+                  <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "best" ? "text-white/75" : "text-[#64748b]"}`}>
+                    Top hook moments
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMoments("continuous")}
+                  className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                    moments === "continuous"
+                      ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                      : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
+                  }`}
+                >
+                  <span className="block text-[11px] font-semibold leading-tight">Full Video (0s miss)</span>
+                  <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
+                    All {formatTime(duration)} cut
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN: Languages + Voice AI + Caption Styles & Fonts */}
+          <div className="space-y-3">
+            {/* Separate Language Pills + Voice AI */}
+            <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11.5px] font-semibold text-[#475569]">Voice language</span>
                 <span className="text-[10.5px] font-medium text-[#64748b]">
@@ -544,13 +743,13 @@ export function CreateShortsModal({
                       key={l.id}
                       type="button"
                       onClick={() => handleLanguageChange(l.id)}
-                      className={`px-2 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-all ${
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-all ${
                         active
                           ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
                           : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1] hover:bg-[#f1f5f9]"
                       }`}
                     >
-                      {l.id === "auto" ? "Auto" : `${l.nativeLabel}`}
+                      {l.id === "auto" ? "Auto" : l.nativeLabel}
                     </button>
                   );
                 })}
@@ -569,11 +768,8 @@ export function CreateShortsModal({
                   }))}
                 />
               </div>
-            </div>
 
-            {/* Compact Voice Engine Selector (with cached status) */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
                   Voice AI
                   {provider === "local" && (
@@ -642,7 +838,7 @@ export function CreateShortsModal({
               )}
 
               {tracks.length > 1 && (
-                <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#475569]">
                     <AudioLines className="w-3.5 h-3.5" /> Audio track
                   </span>
@@ -662,220 +858,160 @@ export function CreateShortsModal({
                 </div>
               )}
             </div>
-          </div>
 
-          {/* RIGHT COLUMN: Caption Styles + Fonts */}
-          {isWide && (
-            <div className="rounded-2xl bg-[#f4f6f9] border border-[#e5e7eb] p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setTemplateTab("quick")}
-                    className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
-                      templateTab === "quick"
-                        ? "bg-white text-[#0f172a] shadow-sm"
-                        : "text-[#64748b] hover:text-[#0f172a]"
-                    }`}
-                  >
-                    Quick start
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTemplateTab("mine")}
-                    className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
-                      templateTab === "mine"
-                        ? "bg-white text-[#0f172a] shadow-sm"
-                        : "text-[#64748b] hover:text-[#0f172a]"
-                    }`}
-                  >
-                    My templates
-                  </button>
-                </div>
-
-                {templateTab === "quick" && (
+            {/* Caption Styles + Fonts */}
+            {isWide && (
+              <div className="rounded-2xl bg-[#f4f6f9] border border-[#e5e7eb] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      disabled={pageIdx === 0}
-                      onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
-                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
-                      aria-label="Previous templates"
+                      onClick={() => setTemplateTab("quick")}
+                      className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
+                        templateTab === "quick"
+                          ? "bg-white text-[#0f172a] shadow-sm"
+                          : "text-[#64748b] hover:text-[#0f172a]"
+                      }`}
                     >
-                      <ChevronLeft className="w-3.5 h-3.5" />
+                      Quick start
                     </button>
                     <button
                       type="button"
-                      disabled={pageIdx >= totalPages - 1}
-                      onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
-                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
-                      aria-label="Next templates"
+                      onClick={() => setTemplateTab("mine")}
+                      className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
+                        templateTab === "mine"
+                          ? "bg-white text-[#0f172a] shadow-sm"
+                          : "text-[#64748b] hover:text-[#0f172a]"
+                      }`}
                     >
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      My templates
                     </button>
                   </div>
-                )}
-              </div>
 
-              {templateTab === "quick" ? (
-                <>
-                  <div className="grid grid-cols-3 gap-2">
-                    {pagePresets.map((p) => (
-                      <CaptionStyleCard
-                        key={p.id}
-                        preset={p}
-                        active={captionStyle.preset === p.id}
-                        fontOverride={captionStyle.font}
-                        onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
-                      />
-                    ))}
-                  </div>
-
-                  {/* Caption Font + Frame Style Row */}
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#e2e8f0]">
-                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
-                      <Type className="w-3.5 h-3.5" /> Caption font
-                    </span>
-                    <CustomSelect
-                      variant="inline"
-                      align="right"
-                      menuWidthClass="w-56"
-                      ariaLabel="Caption font"
-                      value={captionStyle.font}
-                      onChange={(v) => setCaptionStyle((prev) => ({ ...prev, font: v as CaptionFontId }))}
-                      options={CAPTION_FONTS.map((f) => ({
-                        value: f.id,
-                        label: f.label,
-                        hint: f.tag,
-                        fontFamily: resolveCaptionFontFamily(f.id),
-                      }))}
-                    />
-                  </div>
-
-                  {aspect !== "original" && (
-                    <div className="pt-1.5 border-t border-[#e2e8f0] space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11.5px] font-semibold text-[#475569]">Frame layout ({aspect})</span>
-                        <div className="flex items-center gap-1">
-                          {(
-                            [
-                              ["fill", "Auto Fill", "#000000"],
-                              ["blur", "Center + Blur", "#000000"],
-                              ["color", "Black Bars", "#000000"],
-                            ] as const
-                          ).map(([fitVal, lbl, col]) => {
-                            const active =
-                              fitVal === "color"
-                                ? frameFit === "color" && bgColor.toLowerCase() === "#000000"
-                                : frameFit === fitVal;
-                            return (
-                              <button
-                                key={lbl}
-                                type="button"
-                                onClick={() => {
-                                  setFrameFit(fitVal);
-                                  if (fitVal === "color") setBgColor(col);
-                                }}
-                                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border transition-colors ${
-                                  active
-                                    ? "bg-[#0f172a] text-white border-[#0f172a]"
-                                    : "bg-white text-[#334155] border-[#e5e7eb] hover:bg-[#f8fafc]"
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            );
-                          })}
-                          <label
-                            title="Center original + custom color bars"
-                            className={`relative w-6 h-6 rounded-lg border overflow-hidden cursor-pointer flex items-center justify-center ${
-                              frameFit === "color" && bgColor.toLowerCase() !== "#000000"
-                                ? "ring-2 ring-[#0f172a]"
-                                : "border-[#cbd5e1]"
-                            }`}
-                            style={{ backgroundColor: frameFit === "color" ? bgColor : "#1e293b" }}
-                          >
-                            <input
-                              type="color"
-                              value={bgColor}
-                              onChange={(e) => {
-                                setFrameFit("color");
-                                setBgColor(e.target.value);
-                              }}
-                              className="absolute -inset-2 w-10 h-10 opacity-0 cursor-pointer"
-                            />
-                            <span className="text-[9px] font-bold text-white drop-shadow">+</span>
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-[#64748b]">Saved caption styles</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const label =
-                          CAPTION_PRESETS.find((x) => x.id === captionStyle.preset)?.label || "Custom";
-                        setCustomTemplates(
-                          saveCustomTemplate({
-                            id: `tpl_${Date.now()}`,
-                            label: `${label} (${captionStyle.font})`,
-                            style: captionStyle,
-                          }),
-                        );
-                      }}
-                      className="text-[11px] font-semibold text-[#0f172a] bg-white border border-[#e5e7eb] rounded-lg px-2 py-1 hover:bg-[#f9fafb]"
-                    >
-                      + Save current style
-                    </button>
-                  </div>
-                  {customTemplates.length === 0 ? (
-                    <div className="h-[190px] flex items-center justify-center text-center text-[12px] text-[#64748b] px-4">
-                      Pick any Quick start template and save it here for 1-click reuse.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2 max-h-[190px] overflow-y-auto">
-                      {customTemplates.map((tpl) => (
-                        <div
-                          key={tpl.id}
-                          className={`flex items-center justify-between gap-1 rounded-xl border px-2.5 py-2 bg-white ${
-                            captionStyle.preset === tpl.style.preset &&
-                            captionStyle.highlightColor === tpl.style.highlightColor
-                              ? "border-[#2563eb]"
-                              : "border-[#e5e7eb]"
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setCaptionStyle(tpl.style)}
-                            className="text-left text-[11px] font-semibold text-[#0f172a] truncate flex-1"
-                          >
-                            {tpl.label}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setCustomTemplates(deleteCustomTemplate(tpl.id))}
-                            className="text-[#94a3b8] hover:text-rose-500 p-0.5"
-                            aria-label="Remove template"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
+                  {templateTab === "quick" && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={pageIdx === 0}
+                        onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
+                        className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
+                        aria-label="Previous templates"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pageIdx >= totalPages - 1}
+                        onClick={() => setPageIdx((p) => Math.min(totalPages - 1, p + 1))}
+                        className="w-6 h-6 rounded-md flex items-center justify-center text-[#64748b] hover:bg-white disabled:opacity-35"
+                        aria-label="Next templates"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          )}
+
+                {templateTab === "quick" ? (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {pagePresets.map((p) => (
+                        <CaptionStyleCard
+                          key={p.id}
+                          preset={p}
+                          active={captionStyle.preset === p.id}
+                          fontOverride={captionStyle.font}
+                          onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
+                        />
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#e2e8f0]">
+                      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#475569]">
+                        <Type className="w-3.5 h-3.5" /> Caption font
+                      </span>
+                      <CustomSelect
+                        variant="inline"
+                        align="right"
+                        menuWidthClass="w-56"
+                        ariaLabel="Caption font"
+                        value={captionStyle.font}
+                        onChange={(v) => setCaptionStyle((prev) => ({ ...prev, font: v as CaptionFontId }))}
+                        options={CAPTION_FONTS.map((f) => ({
+                          value: f.id,
+                          label: f.label,
+                          hint: f.tag,
+                          fontFamily: resolveCaptionFontFamily(f.id),
+                        }))}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#64748b]">Saved caption styles</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const label =
+                            CAPTION_PRESETS.find((x) => x.id === captionStyle.preset)?.label || "Custom";
+                          setCustomTemplates(
+                            saveCustomTemplate({
+                              id: `tpl_${Date.now()}`,
+                              label: `${label} (${captionStyle.font})`,
+                              style: captionStyle,
+                            }),
+                          );
+                        }}
+                        className="text-[11px] font-semibold text-[#0f172a] bg-white border border-[#e5e7eb] rounded-lg px-2 py-1 hover:bg-[#f9fafb]"
+                      >
+                        + Save current style
+                      </button>
+                    </div>
+                    {customTemplates.length === 0 ? (
+                      <div className="h-[155px] flex items-center justify-center text-center text-[12px] text-[#64748b] px-4">
+                        Pick any Quick start template and save it here for 1-click reuse.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2 max-h-[155px] overflow-y-auto">
+                        {customTemplates.map((tpl) => (
+                          <div
+                            key={tpl.id}
+                            className={`flex items-center justify-between gap-1 rounded-xl border px-2.5 py-2 bg-white ${
+                              captionStyle.preset === tpl.style.preset &&
+                              captionStyle.highlightColor === tpl.style.highlightColor
+                                ? "border-[#2563eb]"
+                                : "border-[#e5e7eb]"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setCaptionStyle(tpl.style)}
+                              className="text-left text-[11px] font-semibold text-[#0f172a] truncate flex-1"
+                            >
+                              {tpl.label}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCustomTemplates(deleteCustomTemplate(tpl.id))}
+                              className="text-[#94a3b8] hover:text-rose-500 p-0.5"
+                              aria-label="Remove template"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Bottom Footer Row */}
-        <div className="mt-4 pt-3 border-t border-[#f1f5f9] relative flex items-center justify-between gap-2">
+        <div className="mt-3.5 pt-3 border-t border-[#f1f5f9] relative flex items-center justify-between gap-2">
           <div className="relative">
             <button
               type="button"
@@ -1091,6 +1227,23 @@ export function CreateShortsModal({
                       ]}
                     />
                   </div>
+
+                  {aspect !== "original" && frameFit === "blur" && (
+                    <div className="pt-3 space-y-1">
+                      <div className="flex justify-between text-[12px]">
+                        <span className="font-semibold text-[#0f172a]">Blur strength</span>
+                        <span className="font-mono text-[#64748b]">{blurStrength}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={60}
+                        value={blurStrength}
+                        onChange={(e) => setBlurStrength(Number(e.target.value))}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
 
                   {mode !== "reframe" && (
                     <div className="flex items-center justify-between gap-2 pt-3">
