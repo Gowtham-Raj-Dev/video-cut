@@ -299,18 +299,18 @@ export async function extractMonoAudio16k(
 
         const hp = offline.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 120;
+        hp.frequency.value = 85;
         hp.Q.value = 0.7;
 
         const presence = offline.createBiquadFilter();
         presence.type = "peaking";
-        presence.frequency.value = 2150;
+        presence.frequency.value = 2200;
         presence.Q.value = 0.7;
-        presence.gain.value = 4.0;
+        presence.gain.value = 3.0;
 
         const lp = offline.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 7200;
+        lp.frequency.value = 7800;
         lp.Q.value = 0.7;
 
         src.connect(hp);
@@ -348,7 +348,7 @@ export async function extractMonoAudio16k(
       `0:a:${trk}`,
       "-vn",
       "-af",
-      "highpass=f=120,equalizer=f=2150:width_type=o:width=1.4:g=4,lowpass=f=7200",
+      "highpass=f=85,equalizer=f=2200:width_type=o:width=1.4:g=3,lowpass=f=7800",
       "-ac",
       "1",
       "-ar",
@@ -376,7 +376,7 @@ export function cancelTranscribe(): void {
 }
 
 function chunksToCues(
-  chunks: Array<{ text: string; timestamp: [number, number | null] }> | undefined,
+  chunks: Array<{ text: string; timestamp: [number, number | null]; words?: SubtitleWord[] }> | undefined,
   fullText: string,
   durationSec: number,
   maxWords: number,
@@ -399,7 +399,10 @@ function chunksToCues(
       t0 + 0.2,
       chunks[i].timestamp?.[1] ?? (typeof nextStart === "number" && nextStart > t0 ? nextStart : t0 + Math.max(0.8, raw.split(/\s+/).length * 0.4)),
     );
-    const words: SubtitleWord[] = syncWordsTiming(raw, t0, t1);
+    const words: SubtitleWord[] =
+      Array.isArray(chunks[i].words) && chunks[i].words!.length
+        ? chunks[i].words!
+        : syncWordsTiming(raw, t0, t1);
     if (!words.length) continue;
     out.push({ id: newCueId(), start: t0, end: t1, text: raw, words });
   }
@@ -417,7 +420,7 @@ function runWorkerTranscribe(
   onStatus?: (s: string) => void,
   onProgress?: (p: number) => void,
   onPartial?: (cues: SubtitleCue[]) => void,
-): Promise<{ chunks: Array<{ text: string; timestamp: [number, number] }>; aborted: boolean; detectedLanguage?: string }> {
+): Promise<{ chunks: Array<{ text: string; timestamp: [number, number]; words?: SubtitleWord[] }>; aborted: boolean; detectedLanguage?: string }> {
   return new Promise((resolve, reject) => {
     if (!sharedWorker) {
       sharedWorker = new Worker(new URL("./ai-worker.ts", import.meta.url), { type: "module" });

@@ -108,10 +108,31 @@ function fmtSec(sec: number): string {
 
 function cleanTextLine(raw: string): string {
   return raw
+    .normalize("NFC")
     .replace(/\s+/g, " ")
     .replace(/^[\s,.;:\-–—"'`]+/, "")
     .replace(/[\s,;\-–—]+$/, "")
     .trim();
+}
+
+/** Word- and Tamil-grapheme-safe truncation so combining vowel signs are never cut in half. */
+function truncateSafe(text: string, maxChars: number): string {
+  const clean = text.normalize("NFC").trim();
+  if (clean.length <= maxChars) return clean;
+  const words = clean.split(/\s+/);
+  let out = "";
+  for (const w of words) {
+    const next = out ? `${out} ${w}` : w;
+    if (next.length > maxChars - 1) break;
+    out = next;
+  }
+  if (out) return `${out}…`;
+  // Fallback: avoid breaking before Tamil/Indic dependent combining vowel signs
+  let end = maxChars - 1;
+  while (end > 0 && /[\u0BBE-\u0BCD\u0BD7\u093E-\u094D\u0C3E-\u0C4D\u0CBE-\u0CCD\u0D3E-\u0D4D]/.test(clean[end])) {
+    end--;
+  }
+  return `${clean.slice(0, Math.max(1, end))}…`;
 }
 
 function capitalizeSentence(text: string): string {
@@ -134,7 +155,7 @@ function generateClipTitle(cues: SubtitleCue[], fallbackIdx: number, sourceTitle
   const base = sentence.length >= 10 ? sentence : combined;
   const words = base.split(/\s+/).slice(0, 8).join(" ");
   const polished = capitalizeSentence(cleanTextLine(words));
-  return polished.length > 62 ? `${polished.slice(0, 59)}…` : polished;
+  return truncateSafe(polished, 62);
 }
 
 function extractKeyQuote(cues: SubtitleCue[]): string {
@@ -223,9 +244,7 @@ function buildYouTubeDescription(params: {
 }): string {
   const { title, cues, start, end, hashtags, language, sourceTitle } = params;
   const fullTranscript = cleanTextLine(cues.map((c) => c.text.trim()).join(" "));
-  const snippet = fullTranscript
-    ? capitalizeSentence(fullTranscript.slice(0, 150)) + (fullTranscript.length > 150 ? "…" : "")
-    : "";
+  const snippet = fullTranscript ? capitalizeSentence(truncateSafe(fullTranscript, 150)) : "";
   const isTamil = language === "tamil" || hasTamilScript(`${title} ${fullTranscript}`);
   const baseName = cleanTextLine(sourceTitle || "Video");
 

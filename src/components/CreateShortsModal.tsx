@@ -945,7 +945,15 @@ export function CreateShortsModal({
                           preset={p}
                           active={captionStyle.preset === p.id}
                           fontOverride={captionStyle.font}
-                          onClick={() => setCaptionStyle((prev) => ({ ...prev, ...p.patch, enabled: true }))}
+                          onClick={() =>
+                            setCaptionStyle((prev) => ({
+                              ...prev,
+                              ...p.patch,
+                              size: prev.size,
+                              maxWordsPerLine: prev.maxWordsPerLine,
+                              enabled: true,
+                            }))
+                          }
                         />
                       ))}
                     </div>
@@ -968,6 +976,69 @@ export function CreateShortsModal({
                           fontFamily: resolveCaptionFontFamily(f.id),
                         }))}
                       />
+                    </div>
+
+                    {/* Caption Size (Small / Med / Large + slider) & Auto-Wrap */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#e2e8f0]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[11px] font-semibold text-[#475569] shrink-0">Size</span>
+                        <div className="flex items-center gap-0.5 rounded-lg bg-white border border-[#e5e7eb] p-0.5">
+                          {(
+                            [
+                              ["S", 2.8, "Small"],
+                              ["M", 3.8, "Medium"],
+                              ["L", 4.8, "Large"],
+                            ] as const
+                          ).map(([lbl, sz, tip]) => {
+                            const active = Math.abs(captionStyle.size - sz) < 0.35;
+                            return (
+                              <button
+                                key={lbl}
+                                type="button"
+                                title={tip}
+                                onClick={() => setCaptionStyle((prev) => ({ ...prev, size: sz }))}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                                  active ? "bg-[#0f172a] text-white" : "text-[#475569] hover:bg-[#f1f5f9]"
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="range"
+                          min={2.0}
+                          max={6.0}
+                          step={0.2}
+                          value={captionStyle.size}
+                          aria-label="Caption size"
+                          onChange={(e) => setCaptionStyle((prev) => ({ ...prev, size: Number(e.target.value) }))}
+                          className="w-20 accent-[#0f172a]"
+                        />
+                        <span className="text-[10px] font-mono text-[#64748b]">{captionStyle.size.toFixed(1)}%</span>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] font-semibold text-[#475569]">Wrap</span>
+                        <div className="flex items-center gap-0.5 rounded-lg bg-white border border-[#e5e7eb] p-0.5">
+                          {([2, 3, 4] as const).map((w) => (
+                            <button
+                              key={w}
+                              type="button"
+                              title={`Auto-wrap up to ${w} words per line`}
+                              onClick={() => setCaptionStyle((prev) => ({ ...prev, maxWordsPerLine: w }))}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                                captionStyle.maxWordsPerLine === w
+                                  ? "bg-[#0f172a] text-white"
+                                  : "text-[#475569] hover:bg-[#f1f5f9]"
+                              }`}
+                            >
+                              {w}w
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </>
                 ) : (

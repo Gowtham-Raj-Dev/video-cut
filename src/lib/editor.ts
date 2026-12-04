@@ -316,11 +316,46 @@ const FONT_STACK = `system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "
 export const resolveText = (text: string, n: number) => text.replace(/\{n\}/gi, String(n));
 
 export function textLayout(ctx: CanvasRenderingContext2D, W: number, H: number, t: TextLayer, n = 1) {
-  const px = Math.max(6, (t.size / 100) * H);
-  ctx.font = `${t.bold ? 800 : 600} ${px}px ${FONT_STACK}`;
-  const lines = (resolveText(t.text, n) || " ").split("\n");
-  const lineH = px * 1.22;
-  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  let px = Math.max(6, (t.size / 100) * H);
+  const setFont = (sizePx: number) => {
+    ctx.font = `${t.bold ? 800 : 600} ${sizePx}px ${FONT_STACK}`;
+  };
+  setFont(px);
+
+  const safeW = W * 0.84;
+  const wrapLines = (sizePx: number): string[] => {
+    setFont(sizePx);
+    const rawParas = (resolveText(t.text, n) || " ").split("\n");
+    const wrapped: string[] = [];
+    for (const para of rawParas) {
+      const words = para.split(/\s+/).filter(Boolean);
+      if (!words.length) {
+        wrapped.push(" ");
+        continue;
+      }
+      let cur = words[0];
+      for (let i = 1; i < words.length; i++) {
+        const candidate = `${cur} ${words[i]}`;
+        if (ctx.measureText(candidate).width <= safeW) cur = candidate;
+        else {
+          wrapped.push(cur);
+          cur = words[i];
+        }
+      }
+      wrapped.push(cur);
+    }
+    return wrapped;
+  };
+
+  let lines = wrapLines(px);
+  let textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  if (textW > safeW && textW > 0) {
+    px = Math.max(6, px * Math.max(0.5, safeW / textW));
+    lines = wrapLines(px);
+    textW = Math.min(safeW, Math.max(...lines.map((l) => ctx.measureText(l).width)));
+  }
+
+  const lineH = px * 1.24;
   const padX = t.style === "box" ? px * 0.55 : px * 0.15;
   const padY = t.style === "box" ? px * 0.32 : px * 0.1;
   const w = textW + padX * 2;

@@ -446,7 +446,7 @@ export function CaptionsPanel({
                     key={p.id}
                     type="button"
                     data-active={active}
-                    onClick={() => onUpdateStyle({ ...p.patch, enabled: true })}
+                    onClick={() => onUpdateStyle({ ...p.patch, size: style.size, enabled: true })}
                     className="option p-2.5 text-left"
                   >
                     <div
@@ -537,7 +537,7 @@ export function CaptionsPanel({
             </div>
             <input
               type="range"
-              min={2.5}
+              min={1.8}
               max={10}
               step={0.2}
               value={style.size}

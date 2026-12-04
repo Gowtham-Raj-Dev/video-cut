@@ -52,7 +52,7 @@ import {
   listProjects,
   saveProject,
 } from "@/lib/project-store";
-import { SubtitleCue, exportSrt } from "@/lib/subtitles";
+import { CaptionStyle, SubtitleCue, exportSrt, rechunkCues } from "@/lib/subtitles";
 
 const SHOW_LOCAL_SAMPLE = process.env.NODE_ENV !== "production";
 const LOCAL_SAMPLE = "[Toonworld4all] Jackie Chan Adventures S01E01 Remastered 720p HEVC 10bit WEB-DL Multi Audio.mkv";
@@ -693,6 +693,31 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         frameFit: frame.fit,
         bgColor: frame.bgColor,
         blurStrength: frame.blur,
+      },
+    };
+    setActiveProject(nextProj);
+    setClipExports({});
+    await saveProject(nextProj);
+  };
+
+  const updateProjectCaptionStyle = async (patch: Partial<CaptionStyle>) => {
+    if (!activeProject) return;
+    const nextStyle: CaptionStyle = {
+      ...activeProject.config.captionStyle,
+      ...patch,
+    };
+    const nextCues =
+      typeof patch.maxWordsPerLine === "number" &&
+      patch.maxWordsPerLine !== activeProject.config.captionStyle.maxWordsPerLine &&
+      activeProject.cues.length
+        ? rechunkCues(activeProject.cues, patch.maxWordsPerLine)
+        : activeProject.cues;
+    const nextProj: SavedVideoProject = {
+      ...activeProject,
+      cues: nextCues,
+      config: {
+        ...activeProject.config,
+        captionStyle: nextStyle,
       },
     };
     setActiveProject(nextProj);
@@ -1634,20 +1659,84 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                                     </div>
                                   )}
 
-                                  {activeProject.segs.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => applyFrameToAllShorts(seg)}
-                                      className="w-full h-7 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white font-semibold text-[10.5px]"
-                                    >
-                                      Apply frame to all {activeProject.segs.length} Shorts
-                                    </button>
-                                  )}
+                                    {activeProject.segs.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => applyFrameToAllShorts(seg)}
+                                        className="w-full h-7 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white font-semibold text-[10.5px]"
+                                      >
+                                        Apply frame to all {activeProject.segs.length} Shorts
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Live Caption Size (S / M / L + Slider + Auto-Wrap) */}
+                            {activeProject.config.captionsEnabled && (
+                              <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-2 space-y-1.5 text-[10.5px]">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="font-semibold text-[#475569]">Caption size</span>
+                                  <div className="flex items-center gap-0.5 rounded-lg bg-white border border-[#e5e7eb] p-0.5">
+                                    {(
+                                      [
+                                        ["S", 2.8],
+                                        ["M", 3.8],
+                                        ["L", 4.8],
+                                      ] as const
+                                    ).map(([lbl, sz]) => {
+                                      const active = Math.abs(activeProject.config.captionStyle.size - sz) < 0.35;
+                                      return (
+                                        <button
+                                          key={lbl}
+                                          type="button"
+                                          onClick={() => updateProjectCaptionStyle({ size: sz })}
+                                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold transition-colors ${
+                                            active ? "bg-[#0f172a] text-white" : "text-[#475569] hover:bg-[#f1f5f9]"
+                                          }`}
+                                        >
+                                          {lbl}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  <span className="font-mono text-[#64748b]">
+                                    {activeProject.config.captionStyle.size.toFixed(1)}%
+                                  </span>
                                 </div>
-                              )}
-                            </div>
-                          )}
-                        </>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="range"
+                                    min={2.0}
+                                    max={6.0}
+                                    step={0.2}
+                                    value={activeProject.config.captionStyle.size}
+                                    aria-label="Caption font size"
+                                    onChange={(e) => updateProjectCaptionStyle({ size: Number(e.target.value) })}
+                                    className="flex-1 accent-[#0f172a]"
+                                  />
+                                  <div className="flex items-center gap-0.5 rounded-lg bg-white border border-[#e5e7eb] p-0.5 shrink-0">
+                                    {([2, 3, 4] as const).map((w) => (
+                                      <button
+                                        key={w}
+                                        type="button"
+                                        title={`Auto-wrap ${w} words per line`}
+                                        onClick={() => updateProjectCaptionStyle({ maxWordsPerLine: w })}
+                                        className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold transition-colors ${
+                                          activeProject.config.captionStyle.maxWordsPerLine === w
+                                            ? "bg-[#0f172a] text-white"
+                                            : "text-[#475569] hover:bg-[#f1f5f9]"
+                                        }`}
+                                      >
+                                        {w}w
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </>
                       );
                     })()}
 

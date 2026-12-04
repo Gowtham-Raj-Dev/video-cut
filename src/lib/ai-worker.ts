@@ -188,6 +188,21 @@ const HALLUCINATIONS = [
   "mbc",
 ];
 
+/**
+ * Normalizes Indic / Tamil Unicode orthography cleanly:
+ * composes canonical NFC characters, removes stray spaces before dependent vowel signs/pulli,
+ * removes invalid word-leading vowel signs, and collapses accidental duplicate combining marks.
+ */
+function normalizeIndicText(raw: string): string {
+  return raw
+    .normalize("NFC")
+    .replace(/\s+([\u0BBE-\u0BCD\u0BD7\u093E-\u094D\u0C3E-\u0C4D\u0CBE-\u0CCD\u0D3E-\u0D4D])/g, "$1")
+    .replace(/([\u0BBE-\u0BCD\u0BD7])\1+/g, "$1")
+    .replace(/(^|\s)[\u0B82\u0BBE-\u0BCD\u0BD7]+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Collapses accidental hallucinated word/phrase loops (>=3 repeats) without corrupting UTF-8 BPE syllables. */
 function collapseWordLoops(text: string): string {
   const words = text.trim().split(/\s+/);
@@ -207,8 +222,131 @@ function collapseWordLoops(text: string): string {
 }
 
 /**
- * Splits an audio range [wStart, wEnd] into crisp acoustic voice-activity phrase segments (2s-11s)
- * separated by natural pauses, with 250ms pre/post padding so Tamil consonants and endings are never clipped.
+ * Computes tight acoustic voice onset/offset inside a padded slice using 25ms RMS frames
+ * so captions never appear during silent pre-roll/post-roll.
+ */
+function detectActiveVocalSpan(samples: Float32Array, sampleRate = 16000): { startSec: number; endSec: number } {
+  const dur = samples.length / sampleRate;
+  const hop = 400; // 25ms
+  if (samples.length < hop * 4) return { startSec: 0, endSec: dur };
+
+  const rms: number[] = [];
+  let maxRms = 0;
+  for (let p = 0; p + hop <= samples.length; p += hop) {
+    let s = 0;
+    for (let j = p; j < p + hop; j += 2) {
+      const v = samples[j];
+      s += v * v;
+    }
+    const r = Math.sqrt(s / (hop / 2));
+    rms.push(r);
+    if (r > maxRms) maxRms = r;
+  }
+  if (!rms.length || maxRms < 0.002) return { startSec: 0, endSec: dur };
+
+  const sorted = [...rms].sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.15)] ?? 0;
+  const gate = Math.max(floor * 1.6, maxRms * 0.14);
+
+  let first = 0;
+  while (first < rms.length - 1 && rms[first] < gate) first++;
+  let last = rms.length - 1;
+  while (last > first && rms[last] < gate) last--;
+
+  const startSec = Math.max(0, (first * hop) / sampleRate - 0.04);
+  const endSec = Math.min(dur, Math.max(startSec + 0.25, ((last + 1) * hop) / sampleRate + 0.05));
+  return { startSec, endSec };
+}
+
+/**
+ * Aligns words inside `[localStart, localEnd]` against real 25ms acoustic energy bursts
+ * so word highlights accelerate across silent micro-pauses and lock onto spoken/sung syllables.
+ */
+function alignWordsByEnergy(
+  text: string,
+  samples: Float32Array,
+  localStart: number,
+  localEnd: number,
+  absBaseSec: number,
+  sampleRate = 16000,
+): Array<{ word: string; start: number; end: number }> {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+
+  const safeEnd = Math.max(localStart + 0.18, localEnd);
+  const i0 = Math.max(0, Math.floor(localStart * sampleRate));
+  const i1 = Math.min(samples.length, Math.ceil(safeEnd * sampleRate));
+  const binSamples = 400; // 25ms bins
+  const binDur = binSamples / sampleRate;
+
+  const energies: number[] = [];
+  for (let p = i0; p < i1; p += binSamples) {
+    const end = Math.min(i1, p + binSamples);
+    let sum = 0;
+    let cnt = 0;
+    for (let j = p; j < end; j += 2) {
+      const v = samples[j];
+      sum += v * v;
+      cnt++;
+    }
+    energies.push(Math.sqrt(sum / Math.max(1, cnt)));
+  }
+
+  if (energies.length < 2) {
+    const dur = safeEnd - localStart;
+    const step = dur / tokens.length;
+    return tokens.map((word, idx) => ({
+      word,
+      start: absBaseSec + localStart + idx * step,
+      end: absBaseSec + localStart + (idx + 1) * step,
+    }));
+  }
+
+  const maxE = Math.max(0.001, ...energies);
+  const floorE = maxE * 0.08;
+  // Energy weight favors vocal peaks while keeping small floor progression so timing advances smoothly
+  const weights = energies.map((e) => Math.max(0.12, (e - floorE) / maxE + 0.12));
+  const cumE: number[] = [0];
+  for (let i = 0; i < weights.length; i++) cumE.push(cumE[i] + weights[i]);
+  const totalE = cumE[cumE.length - 1] || 1;
+
+  const wordWeights = tokens.map((w) => Math.max(2, w.normalize("NFC").replace(/[^\p{L}\p{N}]/gu, "").length));
+  const totalW = wordWeights.reduce((a, b) => a + b, 0) || tokens.length;
+
+  const binTimeAtEnergy = (targetFrac: number): number => {
+    const targetE = targetFrac * totalE;
+    let lo = 0;
+    let hi = cumE.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cumE[mid] < targetE) lo = mid + 1;
+      else hi = mid;
+    }
+    const idx = Math.max(1, lo);
+    const prevE = cumE[idx - 1];
+    const spanE = Math.max(1e-6, cumE[idx] - prevE);
+    const sub = (targetE - prevE) / spanE;
+    return Math.min(safeEnd, localStart + ((idx - 1 + sub) * binDur));
+  };
+
+  let accW = 0;
+  let prevTime = localStart;
+  return tokens.map((word, i) => {
+    accW += wordWeights[i];
+    const nextTime = i === tokens.length - 1 ? safeEnd : Math.max(prevTime + 0.06, binTimeAtEnergy(accW / totalW));
+    const item = {
+      word,
+      start: absBaseSec + prevTime,
+      end: absBaseSec + Math.min(safeEnd, nextTime),
+    };
+    prevTime = item.end - absBaseSec;
+    return item;
+  });
+}
+
+/**
+ * Splits an audio range [wStart, wEnd] into tight acoustic voice-activity phrase segments (2s-6.5s)
+ * separated by natural pauses (>=250ms), with 100ms context padding.
  */
 function detectVadPhraseSlices(
   audio: Float32Array,
@@ -218,7 +356,7 @@ function detectVadPhraseSlices(
 ): Array<{ startSample: number; endSample: number }> {
   const hop = 800; // 50ms frame
   const span = wEnd - wStart;
-  if (span <= sampleRate * 11) {
+  if (span <= sampleRate * 6.5) {
     return [{ startSample: wStart, endSample: wEnd }];
   }
 
@@ -240,13 +378,12 @@ function detectVadPhraseSlices(
   const median = sortedRms[Math.floor(sortedRms.length * 0.5)] ?? 0.008;
   const thresh = Math.max(0.0032, Math.min(0.032, floor * 1.85 + (median - floor) * 0.25));
 
-  const minSilenceFrames = 8; // 400ms pause
-  const padFrames = 5; // 250ms pre/post pad
-  const maxFrames = 220; // 11s max phrase for razor-sharp timing
-  const minSplitFrames = 80; // 4s min before splitting long continuous singing/speech
+  const minSilenceFrames = 5; // 250ms pause splits phrases sharply
+  const padFrames = 2; // 100ms context pad
+  const maxFrames = 130; // 6.5s max phrase keeps timestamps tightly synced
+  const minSplitFrames = 60; // 3s min before splitting long singing/speech
 
   const active = rmsFrames.map((r) => r >= thresh);
-  // Bridge tiny <400ms dips inside spoken words
   let gap = 0;
   for (let i = 0; i < active.length; i++) {
     if (!active[i]) {
@@ -268,17 +405,16 @@ function detectVadPhraseSlices(
       runStart = i;
     } else if (!active[i] && inRun) {
       inRun = false;
-      if (i - runStart >= 10) rawRuns.push({ f0: runStart, f1: i });
+      if (i - runStart >= 8) rawRuns.push({ f0: runStart, f1: i });
     }
   }
-  if (inRun && active.length - runStart >= 10) {
+  if (inRun && active.length - runStart >= 8) {
     rawRuns.push({ f0: runStart, f1: active.length });
   }
 
   if (!rawRuns.length) {
-    // Fallback: fixed 12s slices if continuous uniform music/audio
     const fallback: Array<{ startSample: number; endSample: number }> = [];
-    const step = 12 * sampleRate;
+    const step = 7 * sampleRate;
     for (let s = wStart; s < wEnd; s += step) {
       fallback.push({ startSample: s, endSample: Math.min(wEnd, s + step) });
     }
@@ -291,10 +427,9 @@ function detectVadPhraseSlices(
     const runEnd = Math.min(rmsFrames.length, r.f1 + padFrames);
 
     while (runEnd - curStart > maxFrames) {
-      // Split at quietest local vocal dip between 4s and 11s
       let bestIdx = curStart + maxFrames;
       let bestVal = Infinity;
-      for (let k = curStart + minSplitFrames; k <= Math.min(runEnd - 12, curStart + maxFrames); k++) {
+      for (let k = curStart + minSplitFrames; k <= Math.min(runEnd - 10, curStart + maxFrames); k++) {
         if (rmsFrames[k] < bestVal) {
           bestVal = rmsFrames[k];
           bestIdx = k;
@@ -304,12 +439,12 @@ function detectVadPhraseSlices(
         startSample: Math.max(wStart, wStart + curStart * hop),
         endSample: Math.min(wEnd, wStart + bestIdx * hop),
       });
-      curStart = Math.max(curStart + 20, bestIdx - 2);
+      curStart = Math.max(curStart + 15, bestIdx - 1);
     }
 
     const s0 = Math.max(wStart, wStart + curStart * hop);
     const s1 = Math.min(wEnd, wStart + runEnd * hop);
-    if (s1 - s0 >= sampleRate * 0.5) {
+    if (s1 - s0 >= sampleRate * 0.45) {
       out.push({ startSample: s0, endSample: s1 });
     }
   }
@@ -317,11 +452,10 @@ function detectVadPhraseSlices(
 }
 
 /**
- * Strips hallucinations and foreign-script drift when a specific language is selected,
- * while preserving valid target-script + mixed English loanwords (e.g. Tanglish).
+ * Strips hallucinations, normalizes Tamil/Indic Unicode orthography, and strips stray noise tokens.
  */
 function filterByTargetLanguage(raw: string, language: string): string {
-  const text = collapseWordLoops(raw.replace(/\s+/g, " ").trim());
+  const text = collapseWordLoops(normalizeIndicText(raw));
   if (!text) return "";
   const lower = text.toLowerCase();
   if (HALLUCINATIONS.some((h) => lower === h || lower.includes(h))) return "";
@@ -342,13 +476,13 @@ function filterByTargetLanguage(raw: string, language: string): string {
 
   const rx = ranges[language];
   if (rx) {
-    // Keep tokens in the target script or clean ASCII words/numbers (drop accidental Hindi/Malayalam/CJK/Arabic tokens)
+    // Keep target-script words or clean multi-letter English/number tokens (drop stray 1-letter Latin glitches)
     const cleaned = text
       .split(/\s+/)
-      .filter((tok) => rx.test(tok) || /^[a-zA-Z0-9.,!?'"():;-]+$/.test(tok))
+      .filter((tok) => rx.test(tok) || /^[a-zA-Z0-9]{2,}[.,!?'"():;-]*$/.test(tok) || /^[0-9]+[.,!?]*$/.test(tok))
       .join(" ")
       .trim();
-    return cleaned;
+    return normalizeIndicText(cleaned);
   }
 
   if (language === "english") {
@@ -425,7 +559,7 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
 
     const plannedSec = slices.reduce((acc, s) => acc + (s.endSample - s.startSample) / sampleRate, 0) || totalSec;
     let processedPlannedSec = 0;
-    const allChunks: Array<{ text: string; timestamp: [number, number] }> = [];
+    const allChunks: Array<{ text: string; timestamp: [number, number]; words?: Array<{ word: string; start: number; end: number }> }> = [];
     let lockedLang = msg.language && msg.language !== "auto" ? msg.language : "";
     let detectedLang = lockedLang || "";
 
@@ -441,6 +575,7 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
       const { rms, peak, activeRatio } = sliceStats(rawSlice);
 
       if (rawSlice.length >= 1600 && rms >= 0.002 && (activeRatio >= 0.04 || peak >= 0.015)) {
+        const vocalSpan = detectActiveVocalSpan(rawSlice, sampleRate);
         const slice = normalizeSlice(rawSlice, rms, peak);
         const activeLang = lockedLang || (msg.language !== "auto" ? msg.language : "");
         const isIndic = ["tamil", "hindi", "telugu", "kannada", "malayalam"].includes(activeLang);
@@ -462,13 +597,22 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
           baseOpts.task = msg.task;
         }
 
-        const res: any = await transcriber(slice, baseOpts);
+        let res: any;
+        if (isIndic && sliceDur <= 7.5) {
+          try {
+            res = await transcriber(slice, { ...baseOpts, num_beams: 2 });
+          } catch {
+            res = await transcriber(slice, baseOpts);
+          }
+        } else {
+          res = await transcriber(slice, baseOpts);
+        }
 
         const rawChunks: Array<{ text: string; timestamp: [number, number | null] }> =
           !isFineTunedTamil && Array.isArray(res?.chunks) && res.chunks.length
             ? res.chunks
             : res?.text?.trim()
-              ? [{ text: String(res.text).trim(), timestamp: [0, sliceDur] }]
+              ? [{ text: String(res.text).trim(), timestamp: [vocalSpan.startSec, vocalSpan.endSec] }]
               : [];
 
         let sliceText = "";
@@ -476,31 +620,33 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
         for (let k = 0; k < rawChunks.length; k++) {
           const ch = rawChunks[k];
           const rawText = String(ch.text ?? "").trim();
-          const text = strictLang ? filterByTargetLanguage(rawText, strictLang) : rawText;
+          const text = strictLang ? filterByTargetLanguage(rawText, strictLang) : normalizeIndicText(collapseWordLoops(rawText));
           if (!text) continue;
           sliceText += ` ${text}`;
 
           const prevEnd = allChunks.length > 0 ? allChunks[allChunks.length - 1].timestamp[1] - (baseOffset + sliceStartSec) : 0;
           const t0Raw = Number(ch.timestamp?.[0]);
           const t0 = Number.isFinite(t0Raw)
-            ? Math.max(0, Math.min(sliceDur - 0.1, t0Raw))
-            : Math.max(0, Math.min(sliceDur - 0.1, prevEnd));
+            ? Math.max(vocalSpan.startSec, Math.min(vocalSpan.endSec - 0.15, t0Raw))
+            : Math.max(vocalSpan.startSec, Math.min(vocalSpan.endSec - 0.15, prevEnd));
 
           const t1Raw = ch.timestamp?.[1];
           const nextT0Raw = Number(rawChunks[k + 1]?.timestamp?.[0]);
           const fallbackEnd =
             Number.isFinite(nextT0Raw) && nextT0Raw > t0
               ? nextT0Raw
-              : Math.min(sliceDur, t0 + Math.max(0.35, text.split(/\s+/).length * 0.38));
+              : vocalSpan.endSec;
 
           const t1 =
             typeof t1Raw === "number" && Number.isFinite(t1Raw) && t1Raw > t0
-              ? Math.min(sliceDur, t1Raw)
-              : Math.max(t0 + 0.15, Math.min(sliceDur, fallbackEnd));
+              ? Math.min(vocalSpan.endSec, t1Raw)
+              : Math.max(t0 + 0.18, Math.min(vocalSpan.endSec, fallbackEnd));
 
+          const alignedWords = alignWordsByEnergy(text, rawSlice, t0, t1, baseOffset + sliceStartSec, sampleRate);
           allChunks.push({
             text,
             timestamp: [baseOffset + sliceStartSec + t0, baseOffset + sliceStartSec + t1],
+            words: alignedWords,
           });
         }
 

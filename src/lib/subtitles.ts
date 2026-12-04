@@ -115,7 +115,7 @@ export const CAPTION_PRESETS: CaptionPresetMeta[] = [
     patch: {
       preset: "klap-pop",
       font: "montserrat",
-      size: 5.0,
+      size: 3.8,
       uppercase: true,
       color: "#ffffff",
       highlightColor: "#facc15",
@@ -321,7 +321,7 @@ export const defaultCaptionStyle = (): CaptionStyle => ({
   enabled: true,
   preset: "klap-pop",
   font: "montserrat",
-  size: 5.0,
+  size: 3.8,
   x: 0.5,
   y: 0.78,
   maxWordsPerLine: 3,
@@ -409,7 +409,7 @@ export function rechunkCues(cues: SubtitleCue[], maxWords: number): SubtitleCue[
   for (let i = 0; i < allWords.length; i++) {
     const w = allWords[i];
     const prev = buf[buf.length - 1];
-    if (prev && (w.start - prev.end > 0.45 || buf.length >= limit)) {
+    if (prev && (w.start - prev.end > 0.35 || buf.length >= limit)) {
       flush();
     }
     buf.push(w);
@@ -550,8 +550,9 @@ function layoutCueLines(
   const words = cue.words.length ? cue.words : syncWordsTiming(cue.text, cue.start, cue.end);
   const visibleWords =
     style.animation === "typewriter" && activeWordIdx >= 0 ? words.slice(0, activeWordIdx + 1) : words;
-  const maxLineW = W * 0.86;
-  const spaceW = ctx.measureText(" ").width * 1.15;
+  const maxLineW = W * 0.84;
+  // Minimum word gap prevents heavy outlines on Tamil script from visually fusing adjacent words
+  const spaceW = Math.max(px * 0.34, ctx.measureText(" ").width * 1.45);
 
   const lines: { items: MeasuredWord[]; width: number }[] = [];
   let cur: MeasuredWord[] = [];
@@ -573,7 +574,7 @@ function layoutCueLines(
   }
   if (cur.length) lines.push({ items: cur, width: curW });
 
-  const lineH = px * 1.32;
+  const lineH = px * 1.34;
   const maxW = Math.max(px * 2, ...lines.map((l) => l.width));
   const totalH = Math.max(lineH, lines.length * lineH);
   return { lines, lineH, maxW, totalH, spaceW };
@@ -587,11 +588,22 @@ export function captionBounds(
   style: CaptionStyle,
   activeWordIdx: number,
 ) {
-  const px = Math.max(10, (style.size / 100) * H);
+  const basePx = Math.max(8, (style.size / 100) * H);
   const font = resolveCaptionFontFamily(style.font);
   const weight = getCaptionFontWeight(style.font);
-  ctx.font = `${weight} ${px}px ${font}`;
-  const layout = layoutCueLines(ctx, cue, style, W, px, activeWordIdx);
+  ctx.font = `${weight} ${basePx}px ${font}`;
+  let layout = layoutCueLines(ctx, cue, style, W, basePx, activeWordIdx);
+  let px = basePx;
+
+  // Smart auto-wrap width fit: shrink font dynamically if a long word or line exceeds 86% safe frame width
+  const safeMaxW = W * 0.86;
+  if (layout.maxW > safeMaxW && layout.maxW > 0) {
+    const fitScale = Math.max(0.45, Math.min(1, safeMaxW / layout.maxW));
+    px = Math.max(8, basePx * fitScale);
+    ctx.font = `${weight} ${px}px ${font}`;
+    layout = layoutCueLines(ctx, cue, style, W, px, activeWordIdx);
+  }
+
   const padX = px * 0.55;
   const padY = px * 0.35;
   const w = layout.maxW + padX * 2;
