@@ -33,7 +33,7 @@ import { appAlert, appConfirm } from "@/components/CustomDialog";
 import { KlapHomePopup } from "@/components/KlapHomePopup";
 import { ShortPreviewPlayer } from "@/components/ShortPreviewPlayer";
 import { VideoEditor, VideoEditorSeed } from "@/components/VideoEditor";
-import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
+import { detectAutoReframePan, detectSpeakerTrack, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
 import {
   autoTranscribeVideo,
   cancelTranscribe,
@@ -607,10 +607,29 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             });
             const pan = await detectAutoReframePan(probeVid, 0);
             reframe = { zoom: pan.zoom, panX: pan.panX, panY: pan.panY };
+
+            // Cut + Auto Frame: follow the speaker inside every Short (fill frames only).
+            if (config.autoFrame && (config.frameFit ?? "fill") === "fill") {
+              let followed = 0;
+              for (let i = 0; i < segs.length; i++) {
+                if (genCancelled.current) throw new Error("Cancelled");
+                setGenStep(`Auto Frame: following the speaker in Short ${i + 1} of ${segs.length}…`);
+                advanceProgress(90 + Math.round(((i + 1) / segs.length) * 5));
+                const track = await detectSpeakerTrack(probeVid, segs[i].start, segs[i].end, reframe.zoom, {
+                  cancelled: () => genCancelled.current,
+                });
+                if (track.length) {
+                  segs[i] = { ...segs[i], track };
+                  followed++;
+                }
+              }
+              if (!followed) setAiNotice("Auto Frame found no face to follow — the Shorts use a fixed centred frame instead.");
+            }
           }
           URL.revokeObjectURL(probeUrl);
         } catch {}
       }
+      if (genCancelled.current) throw new Error("Cancelled");
 
       // 5. Save project to IndexedDB
       const project: SavedVideoProject = {
@@ -711,6 +730,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       zoom: frame.zoom,
       panX: frame.panX,
       panY: frame.panY,
+      // Auto Frame path, until the frame is set by hand for this Short.
+      panTrack: singleSeg && !singleSeg.frame && singleSeg.track?.length ? singleSeg.track : undefined,
       speed: p?.speed ?? 1,
       look: p?.look ?? "none",
       brightness: p?.brightness ?? 100,

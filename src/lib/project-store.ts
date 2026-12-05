@@ -19,6 +19,8 @@ export interface KlapGenerationConfig {
   rangeEnd?: number;
   aspect: Aspect;
   frameFit?: Fit;
+  /** "Cut + Auto Frame": each Short's crop follows the speaker over time (fill frames only). */
+  autoFrame?: boolean;
   bgColor?: string;
   blurStrength?: number;
   captionsEnabled: boolean;

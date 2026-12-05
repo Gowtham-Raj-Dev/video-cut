@@ -37,6 +37,8 @@ export interface Seg {
   hashtags?: string[];
   tags?: string[];
   favorite?: boolean;
+  /** Auto Frame: where the speaker is over time (source seconds → panX). Dropped once the frame is set by hand. */
+  track?: PanPoint[];
   /** Optional per-Short frame override (fill / blur / black or color bars + zoom/pan). */
   frame?: {
     fit: Fit;
@@ -74,6 +76,12 @@ export interface TextLayer {
   to: number | null;
 }
 
+/** One point of an Auto Frame path: at source second `t` the frame's horizontal pan is `x` (-1 left … 1 right). */
+export interface PanPoint {
+  t: number;
+  x: number;
+}
+
 export interface EditState {
   segs: Seg[];
   aspect: Aspect;
@@ -83,6 +91,8 @@ export interface EditState {
   zoom: number;
   panX: number;
   panY: number;
+  /** Auto Frame: the pan follows the speaker along this path (fill frames only); panX is used without it. */
+  panTrack?: PanPoint[];
   rotate: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
@@ -282,15 +292,75 @@ type Framing =
   | { mode: "fill"; dw: number; dh: number; x: number; y: number }
   | { mode: "blur" | "color"; fw: number; fh: number };
 
-export function framing(e: EditState, sw: number, sh: number, W: number, H: number): Framing {
+export function framing(e: EditState, sw: number, sh: number, W: number, H: number, panX = e.panX): Framing {
   if (e.aspect === "original" || e.fit === "fill") {
     const s = Math.max(W / sw, H / sh) * e.zoom;
     const dw = Math.max(W, evenUp(sw * s));
     const dh = Math.max(H, evenUp(sh * s));
-    return { mode: "fill", dw, dh, x: Math.round((dw - W) * (0.5 + e.panX / 2)), y: Math.round((dh - H) * (0.5 + e.panY / 2)) };
+    return { mode: "fill", dw, dh, x: Math.round((dw - W) * (0.5 + panX / 2)), y: Math.round((dh - H) * (0.5 + e.panY / 2)) };
   }
   const s = Math.min(W / sw, H / sh);
   return { mode: e.fit, fw: Math.min(W, evenDown(sw * s)), fh: Math.min(H, evenDown(sh * s)) };
+}
+
+// ---------- Auto Frame (pan that follows the speaker) ----------
+
+/** The pan at source second `t`: straight lines between the path's points, held flat before and after. */
+export function panAt(track: PanPoint[], t: number): number {
+  if (!track.length) return 0;
+  if (t <= track[0].t) return track[0].x;
+  for (let i = 1; i < track.length; i++) {
+    const b = track[i];
+    if (t <= b.t) {
+      const a = track[i - 1];
+      const span = b.t - a.t;
+      return span > 0 ? a.x + ((t - a.t) / span) * (b.x - a.x) : b.x;
+    }
+  }
+  return track[track.length - 1].x;
+}
+
+/** Source second shown at output second `tOut` (kept parts joined, then sped up). */
+export function sourceTimeAt(e: EditState, tOut: number): number {
+  let k = Math.max(0, tOut * e.speed);
+  const segs = sortedSegs(e.segs);
+  for (const s of segs) {
+    const len = Math.max(0, s.end - s.start);
+    if (k < len) return s.start + k;
+    k -= len;
+  }
+  return segs.length ? segs[segs.length - 1].end : 0;
+}
+
+const followsPath = (e: EditState) => Boolean(e.panTrack?.length) && (e.aspect === "original" || e.fit === "fill");
+
+/**
+ * FFmpeg crop x for the path, as one flat sum (no deep nesting): x0 + Σ Δx·clip((t − tᵢ)/(tᵢ₊₁ − tᵢ), 0, 1).
+ * `t` there is the time of the joined kept parts, before the speed change.
+ */
+function cropXExpr(e: EditState, dw: number, W: number): string {
+  const span = dw - W;
+  const px = (x: number) => Math.round(span * (0.5 + Math.max(-1, Math.min(1, x)) / 2));
+  const pts: { k: number; x: number }[] = [];
+  let offset = 0;
+  for (const s of sortedSegs(e.segs)) {
+    const len = Math.max(0, s.end - s.start);
+    const inner = (e.panTrack ?? []).filter((p) => p.t > s.start && p.t < s.end);
+    for (const t of [s.start, ...inner.map((p) => p.t), s.end]) pts.push({ k: offset + (t - s.start), x: px(panAt(e.panTrack ?? [], t)) });
+    offset += len;
+  }
+  const kept = pts.filter((p, i) => i === 0 || p.k - pts[i - 1].k > 0.02 || p.x !== pts[i - 1].x);
+  let expr = String(kept[0]?.x ?? px(e.panX));
+  for (let i = 1; i < kept.length; i++) {
+    const a = kept[i - 1];
+    const b = kept[i];
+    const dx = b.x - a.x;
+    if (!dx) continue;
+    const dt = Math.max(0.02, b.k - a.k);
+    // Commas are safe: the whole expression goes inside '…' (like enable='between(t,a,b)' below).
+    expr += `+(${dx})*clip((t-${a.k.toFixed(3)})/${dt.toFixed(3)},0,1)`;
+  }
+  return expr;
 }
 
 // ---------- Preview ----------
@@ -410,7 +480,7 @@ export const textVisible = (t: TextLayer, tOut: number) => tOut >= (t.from ?? 0)
 export function drawFrame(ctx: CanvasRenderingContext2D, src: Drawable, vw: number, vh: number, W: number, H: number, e: EditState, tOut: number, partNo = 1) {
   const [sw, sh] = sourceDims(vw, vh, e.rotate);
   const color = colorFilter(e);
-  const f = framing(e, sw, sh, W, H);
+  const f = framing(e, sw, sh, W, H, followsPath(e) ? panAt(e.panTrack!, sourceTimeAt(e, tOut)) : e.panX);
 
   ctx.filter = "none";
   ctx.fillStyle = f.mode === "color" ? e.bgColor : "#000000";
@@ -533,7 +603,9 @@ export function buildGraph(
   // 3. Fit into the output frame.
   const f = framing(e, sw, sh, W, H);
   if (f.mode === "fill") {
-    parts.push(`[${v}]${pre.join(",")},scale=${f.dw}:${f.dh},crop=${W}:${H}:${f.x}:${f.y}[fr]`);
+    // Auto Frame: the crop slides with the speaker (x is worked out for every frame from the path).
+    const x = followsPath(e) && f.dw > W ? `'${cropXExpr(e, f.dw, W)}'` : String(f.x);
+    parts.push(`[${v}]${pre.join(",")},scale=${f.dw}:${f.dh},crop=${W}:${H}:${x}:${f.y}[fr]`);
   } else if (f.mode === "color") {
     parts.push(`[${v}]${pre.join(",")},scale=${f.fw}:${f.fh},pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=0x${e.bgColor.replace("#", "")}[fr]`);
   } else {

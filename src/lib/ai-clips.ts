@@ -790,6 +790,9 @@ export interface AutoReframeResult {
   method: "mediapipe" | "face" | "focus";
   facesFound: number;
   note: string;
+  /** Centre of the main face (or the busiest area), 0..1 of the source width / height. */
+  cx: number;
+  cy: number;
 }
 
 let mpDetectorPromise: Promise<any> | null = null;
@@ -850,7 +853,7 @@ export async function detectAutoReframePan(
   canvas.width = pw;
   canvas.height = ph;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return { zoom: 1, panX: 0, panY: 0, method: "focus", facesFound: 0, note: "Centered frame" };
+  if (!ctx) return { zoom: 1, panX: 0, panY: 0, method: "focus", facesFound: 0, note: "Centered frame", cx: 0.5, cy: 0.5 };
 
   ctx.save();
   ctx.translate(pw / 2, ph / 2);
@@ -961,5 +964,85 @@ export async function detectAutoReframePan(
       ? `Face locked · Zoom ${zoom.toFixed(2).replace(/0$/, "")}× · Pan ${panXPct >= 0 ? "+" : ""}${panXPct}%`
       : `Subject centered · Zoom ${zoom.toFixed(2).replace(/0$/, "")}×`;
 
-  return { zoom, panX, panY, method, facesFound, note };
+  return { zoom, panX, panY, method, facesFound, note, cx, cy };
+}
+
+/** The pan (-1..1) that puts a point at `cx` (0..1 of the source width) in the middle of a 9:16 crop. */
+function panXForCenter(cx: number, zoom: number, sw: number, sh: number): number {
+  const W = 540;
+  const H = 960;
+  const s = Math.max(W / sw, H / sh) * zoom;
+  const dw = Math.max(W, sw * s);
+  if (dw <= W + 2) return 0;
+  return Math.min(1, Math.max(-1, (2 * cx * dw - dw) / (dw - W)));
+}
+
+function seekTo(video: HTMLVideoElement, t: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      video.removeEventListener("seeked", done);
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(done, 2500);
+    video.addEventListener("seeked", done);
+    video.currentTime = t;
+  });
+}
+
+/**
+ * Auto Frame: finds the speaker's face about every 1–2 s inside [start, end] and returns a pan path that
+ * follows it like a camera operator would: it holds still while the speaker stays roughly in place and makes a
+ * short, smooth move when they (or the person talking) shift. Seconds without a face keep the last position.
+ * Returns [] when no face is seen at all (the clip keeps its fixed frame).
+ */
+export async function detectSpeakerTrack(
+  video: HTMLVideoElement,
+  start: number,
+  end: number,
+  zoom: number,
+  opts: { rotate?: 0 | 90 | 180 | 270; cancelled?: () => boolean } = {},
+): Promise<{ t: number; x: number }[]> {
+  const rotate = opts.rotate ?? 0;
+  const vw = video.videoWidth || 1920;
+  const vh = video.videoHeight || 1080;
+  const sw = rotate % 180 !== 0 ? vh : vw;
+  const sh = rotate % 180 !== 0 ? vw : vh;
+  const len = Math.max(0, end - start);
+  if (len < 1.5 || sw / sh <= 9 / 16 + 0.01) return []; // already vertical: nothing to follow
+
+  const step = Math.min(2, Math.max(1, len / 24));
+  const raw: { t: number; x: number | null }[] = [];
+  for (let t = start + 0.25; t < end - 0.1; t += step) {
+    if (opts.cancelled?.()) return [];
+    await seekTo(video, t);
+    const r = await detectAutoReframePan(video, rotate);
+    raw.push({ t, x: r.facesFound > 0 ? panXForCenter(r.cx, zoom, sw, sh) : null });
+  }
+  if (!raw.some((p) => p.x !== null)) return [];
+
+  // Fill gaps with the nearest seen position, then a 3-point median to drop one-frame misdetections.
+  const firstSeen = raw.find((p) => p.x !== null)!.x!;
+  let last = firstSeen;
+  const filled = raw.map((p) => (p.x === null ? last : (last = p.x)));
+  const median = filled.map((_, i) => {
+    const w = filled.slice(Math.max(0, i - 1), i + 2).sort((a, b) => a - b);
+    return w[Math.floor(w.length / 2)];
+  });
+
+  // Camera-operator moves: hold inside a dead zone, glide ~0.6 s to the new spot when the speaker leaves it.
+  const DEAD = 0.14;
+  const GLIDE = 0.6;
+  const path: { t: number; x: number }[] = [{ t: start, x: median[0] }];
+  let cur = median[0];
+  for (let i = 1; i < median.length; i++) {
+    const target = median[i];
+    if (Math.abs(target - cur) <= DEAD) continue;
+    const t = raw[i].t;
+    const from = Math.max(path[path.length - 1].t + 0.05, t - GLIDE);
+    path.push({ t: from, x: cur }, { t, x: target });
+    cur = target;
+  }
+  path.push({ t: end, x: cur });
+  return path.map((p) => ({ t: Math.round(p.t * 1000) / 1000, x: Math.round(p.x * 1000) / 1000 }));
 }

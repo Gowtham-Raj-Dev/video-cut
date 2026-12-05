@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Crosshair,
   KeyRound,
   Layers,
   Scan,
@@ -229,6 +230,11 @@ export function CreateShortsModal({
   const [customLen, setCustomLen] = useState(30);
   const [aspect, setAspect] = useState<Aspect>(initialConfig?.aspect ?? "9:16");
   const [frameFit, setFrameFit] = useState<Fit>(initialConfig?.frameFit ?? "fill");
+  const [autoFrame, setAutoFrame] = useState<boolean>(initialConfig?.autoFrame ?? false);
+  // Auto Frame moves a cropped (fill) vertical frame; blur / bars or the original shape have nothing to move.
+  useEffect(() => {
+    if (autoFrame && (frameFit !== "fill" || aspect === "original" || mode !== "shorts")) setAutoFrame(false);
+  }, [autoFrame, frameFit, aspect, mode]);
   const [bgColor, setBgColor] = useState<string>(initialConfig?.bgColor ?? "#000000");
   const [blurStrength, setBlurStrength] = useState<number>(initialConfig?.blurStrength ?? 25);
   const [captionsEnabled, setCaptionsEnabled] = useState(initialConfig?.captionsEnabled ?? true);
@@ -525,6 +531,7 @@ export function CreateShortsModal({
       rangeEnd: duration,
       aspect,
       frameFit,
+      autoFrame: mode === "shorts" && autoFrame && frameFit === "fill" && aspect !== "original",
       bgColor,
       blurStrength,
       captionsEnabled: resolvedStyle.enabled,
@@ -647,43 +654,62 @@ export function CreateShortsModal({
                 What do you want to create?
               </span>
               <span className="text-[10.5px] font-medium text-[#64748b] hidden sm:inline">
-                {mode === "shorts"
+                {mode === "shorts" && autoFrame
+                  ? "Cuts Shorts · the frame moves with the speaker"
+                  : mode === "shorts"
                   ? "Cuts video into vertical or square Shorts"
                   : mode === "captions"
                     ? "Keeps full video intact · adds animated captions only"
                     : "Adjusts frame & speaker tracking only"}
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {(
                 [
                   {
-                    id: "shorts" as KlapMode,
+                    id: "autoframe" as const,
+                    icon: Crosshair,
+                    title: "Cut + Auto Frame",
+                    desc: "Frame follows speaker + captions",
+                    badge: "New",
+                  },
+                  {
+                    id: "shorts" as const,
                     icon: Scissors,
                     title: "Cut into Shorts",
-                    desc: "Cut clips / 0s-miss parts + captions",
+                    desc: "Clips / 0s-miss parts + captions",
                   },
                   {
-                    id: "captions" as KlapMode,
+                    id: "captions" as const,
                     icon: CaptionsIcon,
                     title: "Captions Only",
-                    desc: "No cut · Full video + lyrics/captions",
+                    desc: "No cut · full video + captions",
                   },
                   {
-                    id: "reframe" as KlapMode,
+                    id: "reframe" as const,
                     icon: Scan,
                     title: "Reframe Only",
-                    desc: "Resize 9:16 aspect · no captions",
+                    desc: "Resize 9:16 · no captions",
                   },
-                ]
+                ] as Array<{ id: KlapMode | "autoframe"; icon: typeof Scan; title: string; desc: string; badge?: string }>
               ).map((item) => {
                 const Icon = item.icon;
-                const active = mode === item.id;
+                const active = item.id === "autoframe" ? mode === "shorts" && autoFrame : item.id === "shorts" ? mode === "shorts" && !autoFrame : mode === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    title={item.desc}
                     onClick={() => {
+                      if (item.id === "autoframe") {
+                        setMode("shorts");
+                        if (aspect === "original") setAspect("9:16");
+                        setFrameFit("fill");
+                        setCaptionsEnabled(true);
+                        setAutoFrame(true);
+                        return;
+                      }
+                      setAutoFrame(false);
                       setMode(item.id);
                       if (item.id === "captions") {
                         setCaptionsEnabled(true);
@@ -691,23 +717,34 @@ export function CreateShortsModal({
                         setCaptionsEnabled(false);
                       }
                     }}
-                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition-all ${
+                    className={`relative flex items-center gap-2 px-2 py-1.5 rounded-xl border text-left transition-all min-w-0 ${
                       active
                         ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
                         : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
                     }`}
                   >
                     <span
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
                         active ? "bg-white/15 text-white" : "bg-[#f1f5f9] text-[#0f172a]"
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[11.5px] font-bold leading-tight truncate">{item.title}</span>
+                      <span className="flex items-center gap-1 text-[11px] font-bold leading-tight">
+                        <span className="truncate">{item.title}</span>
+                        {item.badge && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-px text-[8.5px] font-bold uppercase tracking-wide ${
+                              active ? "bg-white/20 text-white" : "bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </span>
                       <span
-                        className={`block text-[10px] leading-tight mt-0.5 truncate ${
+                        className={`block text-[9.5px] leading-tight mt-0.5 truncate ${
                           active ? "text-white/75" : "text-[#64748b]"
                         }`}
                       >
