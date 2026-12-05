@@ -76,6 +76,7 @@ import {
   textVisible,
 } from "@/lib/editor";
 import { CaptionsPanel } from "@/components/CaptionsPanel";
+import { appAlert, appConfirm } from "@/components/CustomDialog";
 import { WhisperModelId, autoTranscribeVideo, cancelTranscribe, extractMonoAudio16k } from "@/lib/ai-transcribe";
 import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
 import { CaptionStyle, SubtitleCue, captionBounds, exportSrt } from "@/lib/subtitles";
@@ -473,7 +474,7 @@ export function VideoEditor({
   const loadFile = useCallback(
     (f: File) => {
       if (!f.type.startsWith("video/") && !/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(f.name)) {
-        alert("Please choose a video file (MP4, MOV, MKV, WebM…).");
+        void appAlert("Please choose a video file (MP4, MOV, MKV, WebM…).", { title: "Unsupported file" });
         return;
       }
       setUrl((old) => {
@@ -547,7 +548,7 @@ export function VideoEditor({
       const blob = await r.blob();
       loadFile(new File([blob], which === "mp4" ? "saucer-siege-gameplay.mp4" : LOCAL_SAMPLE, { type: which === "mp4" ? "video/mp4" : "video/x-matroska" }));
     } catch {
-      alert("Could not load the sample video. Please choose your own file.");
+      await appAlert("Could not load the sample video. Please choose your own file.", { title: "Sample unavailable" });
     } finally {
       setLoadingSample("");
     }
@@ -1434,7 +1435,7 @@ export function VideoEditor({
     // Open UTubeFlow in a named tab; it says hello and then receives the clips.
     const w = window.open(`${UTUBEFLOW_URL}/upload/${sendKind}?from=videocut`, UTUBEFLOW_TAB);
     if (!w) {
-      alert("Your browser blocked the UTubeFlow tab. Allow pop-ups for this site and try again.");
+      void appAlert("Your browser blocked the UTubeFlow tab. Allow pop-ups for this site and try again.", { title: "Pop-up blocked" });
       return;
     }
     linkWin.current = w;
@@ -1461,13 +1462,21 @@ export function VideoEditor({
     setPanelOpen(true);
   }, [initialSeed, setEdit]);
 
-  const reset = () => {
+  const reset = async () => {
     if (onBack) {
       pause();
       onBack();
       return;
     }
-    if (hist.current.past.length > 0 && !confirm("Close this video and start over?")) return;
+    if (hist.current.past.length > 0) {
+      const ok = await appConfirm("Your timeline edits will be cleared if you start over with another video.", {
+        title: "Close this video?",
+        confirmLabel: "Start over",
+        cancelLabel: "Stay in editor",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     pause();
     if (url) URL.revokeObjectURL(url);
     releaseInput();

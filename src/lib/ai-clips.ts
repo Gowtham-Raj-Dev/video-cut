@@ -17,9 +17,13 @@ export interface ViralClipSuggestion {
   tags: string[];
 }
 
+export type RemainderMode = "auto" | "mix" | "separate";
+
 export interface FindClipsOptions {
   /** "best" = top non-overlapping viral moments; "continuous" = full range 0s-missed sequential shorts. */
   mode?: "best" | "continuous";
+  /** How to handle trailing seconds in continuous mode: "auto" (mix <45%), "mix" (spread across parts), or "separate" (final tail clip). */
+  remainderMode?: RemainderMode;
   /** Target clip count, or "auto" to estimate from selected range duration. */
   clipCount?: number | "auto";
   /** Target clip duration in seconds, or "auto" (35s smart sentence-aligned). */
@@ -420,6 +424,103 @@ function scoreWindow(
   return { score, title, description, reason, analysis, hashtags, tags };
 }
 
+export interface ContinuousPlan {
+  count: number;
+  baseCount: number;
+  targetLenSec: number;
+  remainderSec: number;
+  mixedPerPartSec: number;
+  perPartMixedTotalSec: number;
+  willMix: boolean;
+  exactCutLengths: number[];
+}
+
+/**
+ * Computes exact cut count, leftover seconds, and per-part durations for Full Video (0s miss) cuts.
+ */
+export function describeContinuousPlan(
+  durationSec: number,
+  targetLen: number | "auto" = "auto",
+  clipCount: number | "auto" = "auto",
+  remainderMode: RemainderMode = "auto",
+): ContinuousPlan {
+  const safeDur = Math.max(1, durationSec);
+  const targetLenSec = targetLen === "auto" ? 30 : Math.max(10, Math.min(180, targetLen));
+
+  if (clipCount !== "auto" && clipCount >= 1) {
+    const count = Math.max(1, Math.min(120, clipCount));
+    const evenLen = safeDur / count;
+    return {
+      count,
+      baseCount: count,
+      targetLenSec,
+      remainderSec: 0,
+      mixedPerPartSec: 0,
+      perPartMixedTotalSec: evenLen,
+      willMix: true,
+      exactCutLengths: Array.from({ length: count }, () => evenLen),
+    };
+  }
+
+  if (safeDur <= targetLenSec) {
+    return {
+      count: 1,
+      baseCount: 1,
+      targetLenSec,
+      remainderSec: 0,
+      mixedPerPartSec: 0,
+      perPartMixedTotalSec: safeDur,
+      willMix: false,
+      exactCutLengths: [safeDur],
+    };
+  }
+
+  const baseCount = Math.max(1, Math.floor(safeDur / targetLenSec));
+  const rem = Math.max(0, safeDur - baseCount * targetLenSec);
+  if (rem < 0.4) {
+    const evenLen = safeDur / baseCount;
+    return {
+      count: baseCount,
+      baseCount,
+      targetLenSec,
+      remainderSec: 0,
+      mixedPerPartSec: 0,
+      perPartMixedTotalSec: evenLen,
+      willMix: false,
+      exactCutLengths: Array.from({ length: baseCount }, () => evenLen),
+    };
+  }
+
+  const autoMix = rem < Math.max(12, targetLenSec * 0.45);
+  const willMix = remainderMode === "mix" ? true : remainderMode === "separate" ? false : autoMix;
+
+  if (willMix) {
+    const evenLen = safeDur / baseCount;
+    return {
+      count: baseCount,
+      baseCount,
+      targetLenSec,
+      remainderSec: rem,
+      mixedPerPartSec: rem / baseCount,
+      perPartMixedTotalSec: evenLen,
+      willMix: true,
+      exactCutLengths: Array.from({ length: baseCount }, () => evenLen),
+    };
+  }
+
+  const exactCutLengths = [...Array.from({ length: baseCount }, () => targetLenSec), rem];
+  return {
+    count: baseCount + 1,
+    baseCount,
+    targetLenSec,
+    remainderSec: rem,
+    mixedPerPartSec: rem / baseCount,
+    perPartMixedTotalSec: safeDur / baseCount,
+    willMix: false,
+    exactCutLengths,
+  };
+}
+
 /**
  * Estimates a sensible number of shorts from selected duration and target clip length.
  */
@@ -427,18 +528,12 @@ export function estimateShortsCount(
   durationSec: number,
   targetLen: number | "auto" = "auto",
   mode: "best" | "continuous" = "best",
+  remainderMode: RemainderMode = "auto",
 ): number {
   if (durationSec <= 0) return 1;
   const len = targetLen === "auto" ? (mode === "continuous" ? 30 : 38) : Math.max(10, targetLen);
   if (mode === "continuous") {
-    if (durationSec <= len) return 1;
-    const floorCount = Math.floor(durationSec / len);
-    const rem = durationSec - floorCount * len;
-    // Small trailing extra (e.g. 5-12s) is distributed evenly across all floorCount shorts
-    if (floorCount >= 1 && rem > 0 && rem < Math.max(12, len * 0.45)) {
-      return Math.max(1, Math.min(120, floorCount));
-    }
-    return Math.max(1, Math.min(120, Math.ceil(durationSec / len)));
+    return describeContinuousPlan(durationSec, len, "auto", remainderMode).count;
   }
   return Math.max(1, Math.min(25, Math.round(durationSec / len)));
 }
@@ -498,43 +593,34 @@ export function findViralClips(
 
   // ---------------- FULL RANGE CONTINUOUS MODE (0s MISSED, EVENLY DISTRIBUTED) ----------------
   if (mode === "continuous") {
-    const explicitCount = opts.clipCount && opts.clipCount !== "auto" ? Math.max(1, Math.min(120, opts.clipCount)) : null;
-    let targetCount: number;
-    let stepLen: number;
-
-    if (explicitCount) {
-      targetCount = explicitCount;
-      stepLen = rangeSpan / explicitCount;
-    } else if (rangeSpan <= resolvedLen) {
-      targetCount = 1;
-      stepLen = rangeSpan;
-    } else {
-      const floorCount = Math.floor(rangeSpan / resolvedLen);
-      const rem = rangeSpan - floorCount * resolvedLen;
-      // When the trailing tail is small (e.g. 5-12s extra), add an equal share to EVERY Short instead of leaving a short orphan clip
-      if (floorCount >= 1 && rem > 0 && rem < Math.max(12, resolvedLen * 0.45)) {
-        targetCount = floorCount;
-        stepLen = rangeSpan / floorCount;
-      } else {
-        targetCount = Math.max(1, Math.ceil(rangeSpan / resolvedLen));
-        stepLen = rangeSpan / targetCount;
-      }
+    const plan = describeContinuousPlan(
+      rangeSpan,
+      resolvedLen,
+      opts.clipCount ?? "auto",
+      opts.remainderMode ?? "auto",
+    );
+    const targetEnds: number[] = [];
+    let running = startBound;
+    for (let idx = 0; idx < plan.exactCutLengths.length; idx++) {
+      running = idx === plan.exactCutLengths.length - 1 ? endBound : Math.min(endBound, running + plan.exactCutLengths[idx]);
+      targetEnds.push(running);
     }
 
     const out: ViralClipSuggestion[] = [];
     let cursor = startBound;
 
-    for (let idx = 0; idx < targetCount && cursor < endBound - 0.1; idx++) {
-      const isLastSlot = idx === targetCount - 1;
-      let end = isLastSlot ? endBound : Math.min(endBound, startBound + stepLen * (idx + 1));
+    for (let idx = 0; idx < targetEnds.length && cursor < endBound - 0.1; idx++) {
+      const isLastSlot = idx === targetEnds.length - 1;
+      const nominalLen = plan.exactCutLengths[idx] ?? resolvedLen;
+      let end = isLastSlot ? endBound : Math.min(endBound, targetEnds[idx]);
 
       if (!isLastSlot && sortedCues.length >= 2) {
-        const tolerance = Math.min(1.6, stepLen * 0.08);
-        const minAllowedEnd = cursor + Math.max(6, stepLen * 0.65);
+        const tolerance = Math.min(1.6, nominalLen * 0.08);
+        const minAllowedEnd = cursor + Math.max(4, nominalLen * 0.65);
         let bestEnd = end;
         let bestScore = Infinity;
         for (const c of sortedCues) {
-          if (c.end >= minAllowedEnd && c.end <= endBound - 2 && Math.abs(c.end - end) <= tolerance) {
+          if (c.end >= minAllowedEnd && c.end <= endBound - 1.5 && Math.abs(c.end - end) <= tolerance) {
             const dist = Math.abs(c.end - end) - (/[.!?।]$/.test(c.text.trim()) ? 0.8 : 0);
             if (dist < bestScore) {
               bestScore = dist;

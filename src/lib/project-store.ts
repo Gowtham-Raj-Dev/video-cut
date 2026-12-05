@@ -5,12 +5,14 @@ import { AudioTrackInfo } from "@/lib/audio-detector";
 
 export type KlapMode = "shorts" | "captions" | "reframe";
 export type MomentsMode = "best" | "continuous";
+export type RemainderMode = "auto" | "mix" | "separate";
 export type AutoPostMode = "off" | "utubeflow-ready" | "utubeflow-schedule";
 
 export interface KlapGenerationConfig {
   mode: KlapMode;
   sourceLanguage: string; // "auto" | "tamil" | "english" | "hindi" | "kannada" | "telugu" | ...
   moments: MomentsMode;
+  remainderMode?: RemainderMode;
   clipCount: number | "auto";
   shortsLength: number | "auto";
   rangeStart?: number;

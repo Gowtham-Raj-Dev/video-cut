@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
 export interface CustomSelectOption {
@@ -32,14 +33,52 @@ export function CustomSelect({
   placeholder = "Select…",
 }: CustomSelectProps) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; minWidth: number; maxHeight: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setMounted(true), []);
+
+  const updatePosition = () => {
+    const btn = btnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = menuRef.current?.offsetWidth || Math.max(rect.width, 200);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < 185 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(150, Math.min(270, openUp ? spaceAbove : spaceBelow));
+    const estMenuHeight = Math.min(maxHeight, menuRef.current?.scrollHeight || Math.min(260, options.length * 42 + 16));
+
+    let left = align === "right" ? rect.right - menuWidth : rect.left;
+    left = Math.max(10, Math.min(window.innerWidth - menuWidth - 10, left));
+    const top = openUp
+      ? Math.max(10, rect.top - estMenuHeight - 6)
+      : Math.min(window.innerHeight - estMenuHeight - 10, rect.bottom + 6);
+
+    setCoords({ top, left, minWidth: Math.max(168, rect.width), maxHeight });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onResize = () => updatePosition();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onResize, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onResize, true);
+    };
+  }, [open, align, options.length]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -62,8 +101,9 @@ export function CustomSelect({
         : "inline-flex items-center justify-between gap-1.5 rounded-xl border border-[#e5e7eb] bg-white hover:border-[#cbd5e1] px-3 py-1.5 text-[12.5px] font-semibold text-[#0f172a] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors min-w-[96px]";
 
   return (
-    <div ref={wrapRef} className={`relative ${variant === "full" ? "w-full" : "inline-block"}`}>
+    <div className={`relative ${variant === "full" ? "w-full" : "inline-block"}`}>
       <button
+        ref={btnRef}
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
@@ -76,41 +116,50 @@ export function CustomSelect({
         <ChevronDown className={`w-3.5 h-3.5 text-[#64748b] shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
-      {open && (
-        <div
-          className={`absolute top-full mt-1.5 z-50 ${
-            align === "right" ? "right-0" : "left-0"
-          } ${menuWidthClass} max-h-60 overflow-y-auto rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left`}
-        >
-          {options.map((opt) => {
-            const active = opt.value === value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors ${
-                  active ? "bg-[#f1f5f9] text-[#0f172a]" : "text-[#374151] hover:bg-[#f8fafc]"
-                }`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span
-                    className="block text-[12.5px] font-medium truncate"
-                    style={opt.fontFamily ? { fontFamily: opt.fontFamily } : undefined}
-                  >
-                    {opt.label}
+      {open &&
+        mounted &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: "fixed",
+              top: coords?.top ?? -9999,
+              left: coords?.left ?? -9999,
+              minWidth: coords?.minWidth ?? 180,
+              maxHeight: coords?.maxHeight ?? 260,
+            }}
+            className={`z-[150] ${menuWidthClass} overflow-y-auto rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_22px_55px_-12px_rgba(15,23,42,0.28)] p-1.5 text-left`}
+          >
+            {options.map((opt) => {
+              const active = opt.value === value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                    active ? "bg-[#f1f5f9] text-[#0f172a]" : "text-[#374151] hover:bg-[#f8fafc]"
+                  }`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className="block text-[12.5px] font-medium truncate"
+                      style={opt.fontFamily ? { fontFamily: opt.fontFamily } : undefined}
+                    >
+                      {opt.label}
+                    </span>
+                    {opt.hint && <span className="block text-[10.5px] text-[#64748b] truncate">{opt.hint}</span>}
                   </span>
-                  {opt.hint && <span className="block text-[10.5px] text-[#64748b] truncate">{opt.hint}</span>}
-                </span>
-                {active && <Check className="w-3.5 h-3.5 text-[#0f172a] shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
+                  {active && <Check className="w-3.5 h-3.5 text-[#0f172a] shrink-0" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

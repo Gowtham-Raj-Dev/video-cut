@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { CreateShortsModal } from "@/components/CreateShortsModal";
+import { appAlert, appConfirm } from "@/components/CustomDialog";
 import { ShortPreviewPlayer } from "@/components/ShortPreviewPlayer";
 import { VideoEditor, VideoEditorSeed } from "@/components/VideoEditor";
 import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
@@ -329,7 +330,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   // Handle selecting or dropping a video file
   const handleSelectFile = useCallback(async (f: File) => {
     if (!f.type.startsWith("video/") && !/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(f.name)) {
-      alert("Please choose a video file (MP4, MOV, MKV, WebM…).");
+      await appAlert("Please choose a video file (MP4, MOV, MKV, WebM…).", { title: "Unsupported file" });
       return;
     }
     setStagedFile(f);
@@ -352,7 +353,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       });
       setModalOpen(true);
     } catch {
-      alert("Could not open this video file. Please try another MP4, MOV, or MKV.");
+      await appAlert("Could not open this video file. Please try another MP4, MOV, or MKV.", { title: "Cannot read video" });
     } finally {
       setProbing(false);
     }
@@ -371,7 +372,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         }),
       );
     } catch {
-      alert("Could not load sample video. Please upload your own video file.");
+      await appAlert("Could not load sample video. Please upload your own video file.", { title: "Sample unavailable" });
     } finally {
       setLoadingSample("");
     }
@@ -524,6 +525,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         );
         const clips = findViralClips(actualDuration, cues, audioSamples, {
           mode: config.moments,
+          remainderMode: config.remainderMode,
           clipCount: config.clipCount,
           targetLen: config.shortsLength,
           rangeStart,
@@ -665,7 +667,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const openSavedProject = async (summary: SavedVideoProject) => {
     const full = (await getProject(summary.id)) ?? summary;
     if (!full.videoBlob) {
-      alert("The source video blob for this older project is no longer stored. Please upload the video again.");
+      await appAlert("The source video file for this older project is no longer stored. Please upload the video again.", {
+        title: "Video not stored",
+      });
       return;
     }
     const f =
@@ -1081,7 +1085,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       const r = await renderSingleShort(activeProject, activeFile, seg, partNo);
       saveAs(r.blob, r.name);
     } catch (err: any) {
-      alert(err?.message || "Could not export this short.");
+      await appAlert(err?.message || "Could not export this short.", { title: "Export error" });
     } finally {
       setExportingClipId(null);
     }
@@ -1101,7 +1105,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
     }
     const w = window.open(`${UTUBEFLOW_URL}/upload/${kind}?from=videocut`, UTUBEFLOW_TAB);
     if (!w) {
-      alert("Your browser blocked the UTubeFlow tab. Please allow pop-ups and try again.");
+      void appAlert("Your browser blocked the UTubeFlow tab. Please allow pop-ups and try again.", { title: "Pop-up blocked" });
       return;
     }
     linkWin.current = w;
@@ -1135,7 +1139,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         kind,
       );
     } catch (err: any) {
-      alert(err?.message || "Could not prepare clip for UTubeFlow.");
+      await appAlert(err?.message || "Could not prepare clip for UTubeFlow.", { title: "Transfer failed" });
     } finally {
       setExportingClipId(null);
     }
@@ -1233,7 +1237,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         );
       }
     } catch (err: any) {
-      alert(err?.message || "Batch export failed.");
+      await appAlert(err?.message || "Batch export failed.", { title: "Batch export failed" });
     } finally {
       setBatchWorking(null);
       setBatchStatus("");
@@ -1546,13 +1550,20 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                     type="button"
                     onClick={async (e) => {
                       e.stopPropagation();
-                      if (!confirm(`Remove "${p.name}" from saved videos?`)) return;
+                      const ok = await appConfirm("Remove this project from your saved videos list? You can always re-upload the video later.", {
+                        title: "Delete saved video?",
+                        itemName: p.fileName || p.name,
+                        confirmLabel: "Remove",
+                        cancelLabel: "Keep it",
+                        tone: "danger",
+                      });
+                      if (!ok) return;
                       await deleteProject(p.id);
                       refreshProjects();
                     }}
                     title="Delete saved project"
                     aria-label="Delete saved project"
-                    className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 hover:bg-rose-600 text-white flex items-center justify-center transition-all"
+                    className="opacity-95 sm:opacity-0 sm:group-hover:opacity-100 absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 hover:bg-rose-600 text-white flex items-center justify-center transition-all"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

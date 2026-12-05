@@ -16,6 +16,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { AI_LANGUAGES, WhisperModelId } from "@/lib/ai-transcribe";
+import { appAlert } from "@/components/CustomDialog";
 import {
   CAPTION_FONTS,
   CAPTION_PRESETS,
@@ -116,7 +117,9 @@ export function CaptionsPanel({
     const text = await f.text();
     const parsed = parseSubtitles(text);
     if (!parsed.length) {
-      alert("Could not find any valid SRT or VTT subtitle cues in that file.");
+      await appAlert("Could not find any valid SRT or VTT subtitle cues in that file.", {
+        title: "Invalid subtitle file",
+      });
       return;
     }
     onUpdateCues(rechunkCues(parsed, style.maxWordsPerLine));

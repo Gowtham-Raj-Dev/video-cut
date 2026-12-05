@@ -28,6 +28,7 @@ import RouteScrollReset from "@/components/RouteScrollReset";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import AppDialogHost from "@/components/CustomDialog";
 import { JsonLd } from "@/components/JsonLd";
 import { SITE, OG_IMAGE } from "@/lib/site";
 import { siteJsonLd } from "@/lib/seo";
@@ -221,6 +222,7 @@ export default function RootLayout({
             {children}
           </main>
           <Footer />
+          <AppDialogHost />
         </ThemeProvider>
       </body>
     </html>

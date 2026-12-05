@@ -20,9 +20,10 @@ import {
   Zap,
 } from "lucide-react";
 import { CustomSelect } from "@/components/CustomSelect";
+import { appAlert } from "@/components/CustomDialog";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
 import { KLAP_AFFILIATE_URL } from "@/lib/site";
-import { estimateShortsCount } from "@/lib/ai-clips";
+import { describeContinuousPlan, estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
 import { Aspect, Fit, defaultEdit, drawFrame, outputDims } from "@/lib/editor";
 import { formatTime } from "@/lib/formatters";
@@ -32,6 +33,7 @@ import {
   KlapGenerationConfig,
   KlapMode,
   MomentsMode,
+  RemainderMode,
   deleteCustomTemplate,
   loadCustomTemplates,
   saveCustomTemplate,
@@ -219,6 +221,7 @@ export function CreateShortsModal({
   const [customTemplates, setCustomTemplates] = useState<CustomCaptionTemplate[]>([]);
 
   const [moments, setMoments] = useState<MomentsMode>(initialConfig?.moments ?? "best");
+  const [remainderMode, setRemainderMode] = useState<RemainderMode>(initialConfig?.remainderMode ?? "auto");
   const [clipCount, setClipCount] = useState<number | "auto">(initialConfig?.clipCount ?? "auto");
   const [customCount, setCustomCount] = useState(10);
   const [shortsLength, setShortsLength] = useState<number | "auto">(initialConfig?.shortsLength ?? "auto");
@@ -473,11 +476,17 @@ export function CreateShortsModal({
     }
   };
 
+  const continuousPlan = useMemo(
+    () => describeContinuousPlan(duration, shortsLength, clipCount, remainderMode),
+    [duration, shortsLength, clipCount, remainderMode],
+  );
+
   const estimatedTotal = useMemo(() => {
     if (mode !== "shorts") return 1;
     if (clipCount !== "auto") return clipCount;
-    return estimateShortsCount(duration, shortsLength, moments);
-  }, [mode, clipCount, moments, shortsLength, duration]);
+    if (moments === "continuous") return continuousPlan.count;
+    return estimateShortsCount(duration, shortsLength, moments, remainderMode);
+  }, [mode, clipCount, moments, shortsLength, duration, remainderMode, continuousPlan.count]);
 
   const pagePresets = useMemo(() => {
     const start = pageIdx * 9;
@@ -493,7 +502,9 @@ export function CreateShortsModal({
   const handleSubmit = () => {
     if ((provider === "gemini" || provider === "groq" || provider === "openai") && !apiKey.trim()) {
       const name = provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : "OpenAI";
-      alert(`Please paste your ${name} API key, or switch Voice AI back to Browser AI.`);
+      void appAlert(`Please paste your ${name} API key, or switch Voice AI back to Browser AI.`, {
+        title: `${name} API key needed`,
+      });
       return;
     }
     const resolvedStyle: CaptionStyle = {
@@ -504,6 +515,7 @@ export function CreateShortsModal({
       mode,
       sourceLanguage,
       moments,
+      remainderMode,
       clipCount: clipCount === "auto" ? "auto" : Math.max(1, Math.min(50, clipCount)),
       shortsLength: shortsLength === "auto" ? "auto" : Math.max(10, Math.min(180, shortsLength)),
       rangeStart: 0,
@@ -710,35 +722,199 @@ export function CreateShortsModal({
 
             {/* Explicit Cut Mode Question */}
             {mode === "shorts" && (
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMoments("best")}
-                  className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
-                    moments === "best"
-                      ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
-                      : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
-                  }`}
-                >
-                  <span className="block text-[11px] font-semibold leading-tight">Auto Viral Cuts</span>
-                  <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "best" ? "text-white/75" : "text-[#64748b]"}`}>
-                    Top hook moments
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMoments("continuous")}
-                  className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
-                    moments === "continuous"
-                      ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
-                      : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
-                  }`}
-                >
-                  <span className="block text-[11px] font-semibold leading-tight">Full Video (0s miss)</span>
-                  <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
-                    {shortsLength === "auto" ? "30s" : `${shortsLength}s`} cuts · {formatTime(duration)}
-                  </span>
-                </button>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMoments("best")}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                      moments === "best"
+                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    <span className="block text-[11px] font-semibold leading-tight">Auto Viral Cuts</span>
+                    <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "best" ? "text-white/75" : "text-[#64748b]"}`}>
+                      Top hook moments
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMoments("continuous")}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-all ${
+                      moments === "continuous"
+                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                        : "bg-[#f8fafc] text-[#334155] border-[#e5e7eb] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    <span className="block text-[11px] font-semibold leading-tight">Full Video (0s miss)</span>
+                    <span className={`block text-[9.5px] leading-tight mt-0.5 ${moments === "continuous" ? "text-white/75" : "text-[#64748b]"}`}>
+                      {shortsLength === "auto" ? "30s" : `${shortsLength}s`} cuts · {formatTime(duration)}
+                    </span>
+                  </button>
+                </div>
+
+                {moments === "continuous" ? (
+                  <div className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-2.5 space-y-2 text-left">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10.5px] font-bold text-[#0f172a]">Cut length</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-white border border-[#e5e7eb] text-[10px] font-semibold text-[#0f172a] tabular-nums">
+                        {continuousPlan.count} cut{continuousPlan.count === 1 ? "" : "s"} · 0s miss
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {([30, 45, 60] as const).map((sec) => {
+                        const active = (shortsLength === "auto" ? 30 : shortsLength) === sec && clipCount === "auto";
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => {
+                              setShortsLength(sec);
+                              setClipCount("auto");
+                            }}
+                            className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                              active
+                                ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
+                            }`}
+                          >
+                            {sec}s
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShortsLength(customLen);
+                          setClipCount("auto");
+                        }}
+                        className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                          shortsLength !== "auto" && ![30, 45, 60].includes(shortsLength) && clipCount === "auto"
+                            ? "bg-[#0f172a] text-white border-[#0f172a]"
+                            : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
+                        }`}
+                      >
+                        Custom
+                      </button>
+                      {shortsLength !== "auto" && ![30, 45, 60].includes(shortsLength) && clipCount === "auto" && (
+                        <input
+                          type="number"
+                          min={10}
+                          max={180}
+                          value={shortsLength}
+                          onChange={(e) => {
+                            const n = Math.max(10, Math.min(180, Number(e.target.value) || 30));
+                            setCustomLen(n);
+                            setShortsLength(n);
+                          }}
+                          className="w-12 rounded-md border border-[#cbd5e1] bg-white px-1.5 py-0.5 text-[10.5px] font-mono text-center"
+                          title="Seconds per cut"
+                        />
+                      )}
+                    </div>
+
+                    <div className="text-[10.5px] text-[#475569] leading-snug">
+                      {clipCount !== "auto" ? (
+                        <>
+                          Split <strong className="text-[#0f172a]">{formatTime(duration)}</strong> into{" "}
+                          <strong className="text-[#0f172a]">{continuousPlan.count}</strong> equal cuts (
+                          <strong className="text-[#0f172a]">{continuousPlan.perPartMixedTotalSec.toFixed(1)}s</strong> each)
+                        </>
+                      ) : continuousPlan.remainderSec >= 0.5 ? (
+                        <>
+                          {formatTime(duration)} ÷ {continuousPlan.targetLenSec}s ={" "}
+                          <strong className="text-[#0f172a]">{continuousPlan.baseCount} cuts</strong> +{" "}
+                          <strong className="text-amber-700">{Math.round(continuousPlan.remainderSec)}s extra</strong>
+                        </>
+                      ) : (
+                        <>
+                          {formatTime(duration)} →{" "}
+                          <strong className="text-[#0f172a]">
+                            {continuousPlan.count} × {Math.round(continuousPlan.perPartMixedTotalSec)}s
+                          </strong>{" "}
+                          clean cuts
+                        </>
+                      )}
+                    </div>
+
+                    {clipCount === "auto" && continuousPlan.remainderSec >= 0.5 && (
+                      <div className="rounded-lg bg-white border border-[#e5e7eb] p-2 space-y-1.5">
+                        <div className="text-[10px] font-semibold text-[#0f172a]">
+                          Mix extra {Math.round(continuousPlan.remainderSec)}s into all {continuousPlan.baseCount} parts?
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setRemainderMode("mix")}
+                            className={`px-2 py-1 rounded-md text-[10px] font-semibold border transition-colors ${
+                              continuousPlan.willMix
+                                ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                : "bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]"
+                            }`}
+                          >
+                            Mix ({continuousPlan.perPartMixedTotalSec.toFixed(1)}s ea)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRemainderMode("separate")}
+                            className={`px-2 py-1 rounded-md text-[10px] font-semibold border transition-colors ${
+                              !continuousPlan.willMix
+                                ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                : "bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]"
+                            }`}
+                          >
+                            +{Math.round(continuousPlan.remainderSec)}s last cut
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-1 pt-0.5">
+                      <span className="text-[10px] font-semibold text-[#64748b]">Parts:</span>
+                      <div className="flex items-center gap-1">
+                        {(["auto", 2, 3, 4, 5] as const).map((cnt) => (
+                          <button
+                            key={String(cnt)}
+                            type="button"
+                            onClick={() => setClipCount(cnt)}
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
+                              clipCount === cnt
+                                ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                : "bg-white text-[#475569] border-[#e2e8f0]"
+                            }`}
+                          >
+                            {cnt === "auto" ? "Auto" : cnt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-2.5 space-y-1.5 text-left">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] font-bold text-[#0f172a]">Target clip length</span>
+                      <span className="text-[10px] font-semibold text-[#64748b]">~{estimatedTotal} shorts</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(["auto", 30, 45, 60] as const).map((sec) => (
+                        <button
+                          key={String(sec)}
+                          type="button"
+                          onClick={() => setShortsLength(sec)}
+                          className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                            shortsLength === sec
+                              ? "bg-[#0f172a] text-white border-[#0f172a]"
+                              : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
+                          }`}
+                        >
+                          {sec === "auto" ? "Auto" : `${sec}s`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1234,235 +1410,314 @@ export function CreateShortsModal({
                 type="button"
                 onClick={() => setOptionsOpen((v) => !v)}
                 aria-label="Clip cutting options"
-                className={`h-10 px-3 rounded-xl flex items-center gap-1.5 border text-[12.5px] font-semibold transition-colors ${
+                className={`h-10 px-3.5 rounded-xl flex items-center gap-1.5 border text-[12.5px] font-semibold transition-colors ${
                   optionsOpen
-                    ? "bg-[#e5e7eb] border-[#cbd5e1] text-[#0f172a]"
+                    ? "bg-[#0f172a] border-[#0f172a] text-white"
                     : "bg-[#f8fafc] border-[#e5e7eb] text-[#374151] hover:bg-[#f1f5f9]"
                 }`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
                 <span className="hidden sm:inline">Options</span>
               </button>
-
-              {optionsOpen && (
-                <div className="absolute bottom-12 right-0 z-50 w-[320px] max-h-[70vh] overflow-y-auto rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_20px_50px_-12px_rgba(15,23,42,0.25)] p-4 text-left space-y-3 divide-y divide-[#f1f5f9]">
-                  {mode === "shorts" && (
-                    <div className="flex items-center justify-between gap-2 pt-0">
-                      <div>
-                        <div className="text-[13px] font-semibold text-[#0f172a]">Cut mode</div>
-                        <div className="text-[11px] text-[#64748b]">
-                          {moments === "best" ? "Best viral moments" : "Full video (0s missed)"}
-                        </div>
-                      </div>
-                      <CustomSelect
-                        ariaLabel="Moments"
-                        menuWidthClass="w-48"
-                        value={moments}
-                        onChange={(v) => setMoments(v as MomentsMode)}
-                        options={[
-                          { value: "best", label: "Auto Viral Cuts", hint: "Top viral highlights" },
-                          { value: "continuous", label: "Full Video (0s miss)", hint: "30s cuts + split extra evenly" },
-                        ]}
-                      />
-                    </div>
-                  )}
-
-                  {mode === "shorts" && (
-                    <div className="pt-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[13px] font-semibold text-[#0f172a]">Number of shorts</div>
-                          <div className="text-[11px] text-[#64748b]">
-                            Estimated {estimatedTotal} cut{estimatedTotal === 1 ? "" : "s"}
-                          </div>
-                        </div>
-                        <CustomSelect
-                          ariaLabel="Number of shorts"
-                          menuWidthClass="w-44"
-                          value={
-                            clipCount === "auto"
-                              ? "auto"
-                              : [1, 3, 5, 10, 15, 20].includes(clipCount)
-                                ? String(clipCount)
-                                : "custom"
-                          }
-                          onChange={(v) => {
-                            if (v === "auto") setClipCount("auto");
-                            else if (v === "custom") setClipCount(customCount);
-                            else setClipCount(Number(v));
-                          }}
-                          options={[
-                            { value: "auto", label: "Auto" },
-                            { value: "1", label: "1 short", hint: "Single Short only" },
-                            { value: "3", label: "3 shorts" },
-                            { value: "5", label: "5 shorts" },
-                            { value: "10", label: "10 shorts" },
-                            { value: "15", label: "15 shorts" },
-                            { value: "20", label: "20 shorts" },
-                            { value: "custom", label: "Custom…" },
-                          ]}
-                        />
-                      </div>
-                      {clipCount !== "auto" && ![1, 3, 5, 10, 15, 20].includes(clipCount) && (
-                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
-                          <span className="text-[11px] text-[#64748b]">Exact count (1–50):</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={50}
-                            value={clipCount}
-                            onChange={(e) => {
-                              const n = Math.max(1, Math.min(50, Number(e.target.value) || 1));
-                              setCustomCount(n);
-                              setClipCount(n);
-                            }}
-                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {mode === "shorts" && (
-                    <div className="pt-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[13px] font-semibold text-[#0f172a]">Shorts length</div>
-                          <div className="text-[11px] text-[#64748b]">Seconds per cut</div>
-                        </div>
-                        <CustomSelect
-                          ariaLabel="Shorts length"
-                          menuWidthClass="w-44"
-                          value={
-                            shortsLength === "auto"
-                              ? "auto"
-                              : [15, 30, 45, 60, 90].includes(shortsLength)
-                                ? String(shortsLength)
-                                : "custom"
-                          }
-                          onChange={(v) => {
-                            if (v === "auto") setShortsLength("auto");
-                            else if (v === "custom") setShortsLength(customLen);
-                            else setShortsLength(Number(v));
-                          }}
-                          options={[
-                            {
-                              value: "auto",
-                              label: moments === "continuous" ? "Auto (30s)" : "Auto (30–45s)",
-                            },
-                            { value: "15", label: "15s" },
-                            { value: "30", label: "30s" },
-                            { value: "45", label: "45s" },
-                            { value: "60", label: "60s" },
-                            { value: "90", label: "90s" },
-                            { value: "custom", label: "Custom (s)…" },
-                          ]}
-                        />
-                      </div>
-                      {shortsLength !== "auto" && ![15, 30, 45, 60, 90].includes(shortsLength) && (
-                        <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-1.5">
-                          <span className="text-[11px] text-[#64748b]">Duration (10–180s):</span>
-                          <input
-                            type="number"
-                            min={10}
-                            max={180}
-                            value={shortsLength}
-                            onChange={(e) => {
-                              const n = Math.max(10, Math.min(180, Number(e.target.value) || 30));
-                              setCustomLen(n);
-                              setShortsLength(n);
-                            }}
-                            className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-0.5 text-xs font-mono text-right"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 pt-3">
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#0f172a]">Aspect ratio</div>
-                      <div className="text-[11px] text-[#64748b]">Smart reframe to fit</div>
-                    </div>
-                    <CustomSelect
-                      ariaLabel="Aspect ratio"
-                      menuWidthClass="w-44"
-                      value={aspect}
-                      onChange={(v) => setAspect(v as Aspect)}
-                      options={[
-                        { value: "9:16", label: "9:16", hint: "Shorts · Reels · TikTok" },
-                        { value: "1:1", label: "1:1", hint: "Square post" },
-                        { value: "4:5", label: "4:5", hint: "Instagram feed" },
-                        { value: "16:9", label: "16:9", hint: "Landscape" },
-                        { value: "original", label: "Original" },
-                      ]}
-                    />
-                  </div>
-
-                  {aspect !== "original" && frameFit === "blur" && (
-                    <div className="pt-3 space-y-1">
-                      <div className="flex justify-between text-[12px]">
-                        <span className="font-semibold text-[#0f172a]">Blur strength</span>
-                        <span className="font-mono text-[#64748b]">{blurStrength}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={5}
-                        max={60}
-                        value={blurStrength}
-                        onChange={(e) => setBlurStrength(Number(e.target.value))}
-                        className="w-full"
-                      />
-                    </div>
-                  )}
-
-                  {mode !== "reframe" && (
-                    <div className="flex items-center justify-between gap-2 pt-3">
-                      <span className="text-[13px] font-semibold text-[#0f172a]">Captions</span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={captionsEnabled}
-                        onClick={() => setCaptionsEnabled((v) => !v)}
-                        className={`relative w-10 h-5 rounded-full transition-colors ${
-                          captionsEnabled ? "bg-[#2563eb]" : "bg-[#cbd5e1]"
-                        }`}
-                      >
-                        <span
-                          className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-                            captionsEnabled ? "translate-x-5" : ""
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  )}
-
-                  {mode === "shorts" && (
-                    <div className="flex items-center justify-between gap-2 pt-3">
-                      <div>
-                        <div className="text-[13px] font-semibold text-[#0f172a]">Intro title</div>
-                        <div className="text-[11px] text-[#64748b]">Hook title overlay</div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={introTitle}
-                        onClick={() => setIntroTitle((v) => !v)}
-                        className={`relative w-10 h-5 rounded-full transition-colors ${
-                          introTitle ? "bg-[#2563eb]" : "bg-[#cbd5e1]"
-                        }`}
-                      >
-                        <span
-                          className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-                            introTitle ? "translate-x-5" : ""
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
+
+            {optionsOpen &&
+              mounted &&
+              createPortal(
+                <div
+                  className="fixed inset-0 z-[115] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-4 animate-in fade-in duration-150"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Clip cutting options"
+                  onClick={() => setOptionsOpen(false)}
+                >
+                  <div
+                    className="w-full max-w-[440px] max-h-[88vh] overflow-y-auto rounded-3xl bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-14px_rgba(15,23,42,0.3)] p-5 sm:p-6 text-left text-[#111827] space-y-4"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
+                      <div className="flex items-center gap-2">
+                        <span className="w-8 h-8 rounded-xl bg-[#f1f5f9] flex items-center justify-center text-[#0f172a]">
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <div className="text-[14.5px] font-bold text-[#0f172a]">Clip &amp; Export Options</div>
+                          <div className="text-[11px] text-[#64748b]">Customize cut timing, remainder mixing &amp; overlays</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOptionsOpen(false)}
+                        aria-label="Close options"
+                        className="w-8 h-8 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[#64748b] hover:text-[#0f172a] flex items-center justify-center"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-3 divide-y divide-[#f1f5f9]">
+                      {mode === "shorts" && (
+                        <div className="flex items-center justify-between gap-3 pt-0">
+                          <div>
+                            <div className="text-[13px] font-semibold text-[#0f172a]">Cut mode</div>
+                            <div className="text-[11px] text-[#64748b]">
+                              {moments === "best" ? "Best viral moments" : "Full video (0s missed)"}
+                            </div>
+                          </div>
+                          <CustomSelect
+                            ariaLabel="Moments"
+                            menuWidthClass="w-56"
+                            value={moments}
+                            onChange={(v) => setMoments(v as MomentsMode)}
+                            options={[
+                              { value: "best", label: "Auto Viral Cuts", hint: "Top viral highlights" },
+                              { value: "continuous", label: "Full Video (0s miss)", hint: "Zero seconds skipped" },
+                            ]}
+                          />
+                        </div>
+                      )}
+
+                      {mode === "shorts" && (
+                        <div className="pt-3 space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <div className="text-[13px] font-semibold text-[#0f172a]">Number of shorts</div>
+                              <div className="text-[11px] text-[#64748b]">
+                                Estimated {estimatedTotal} cut{estimatedTotal === 1 ? "" : "s"}
+                              </div>
+                            </div>
+                            <CustomSelect
+                              ariaLabel="Number of shorts"
+                              menuWidthClass="w-48"
+                              value={
+                                clipCount === "auto"
+                                  ? "auto"
+                                  : [1, 2, 3, 4, 5, 10, 15, 20].includes(clipCount)
+                                    ? String(clipCount)
+                                    : "custom"
+                              }
+                              onChange={(v) => {
+                                if (v === "auto") setClipCount("auto");
+                                else if (v === "custom") setClipCount(customCount);
+                                else setClipCount(Number(v));
+                              }}
+                              options={[
+                                { value: "auto", label: "Auto" },
+                                { value: "1", label: "1 short", hint: "Single Short only" },
+                                { value: "2", label: "2 shorts" },
+                                { value: "3", label: "3 shorts" },
+                                { value: "4", label: "4 shorts" },
+                                { value: "5", label: "5 shorts" },
+                                { value: "10", label: "10 shorts" },
+                                { value: "15", label: "15 shorts" },
+                                { value: "20", label: "20 shorts" },
+                                { value: "custom", label: "Custom…" },
+                              ]}
+                            />
+                          </div>
+                          {clipCount !== "auto" && ![1, 2, 3, 4, 5, 10, 15, 20].includes(clipCount) && (
+                            <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-2 border border-[#e2e8f0]">
+                              <span className="text-[11.5px] text-[#64748b]">Exact count (1–50):</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={50}
+                                value={clipCount}
+                                onChange={(e) => {
+                                  const n = Math.max(1, Math.min(50, Number(e.target.value) || 1));
+                                  setCustomCount(n);
+                                  setClipCount(n);
+                                }}
+                                className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-1 text-xs font-mono text-right"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {mode === "shorts" && (
+                        <div className="pt-3 space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <div className="text-[13px] font-semibold text-[#0f172a]">Shorts length</div>
+                              <div className="text-[11px] text-[#64748b]">Seconds per cut</div>
+                            </div>
+                            <CustomSelect
+                              ariaLabel="Shorts length"
+                              menuWidthClass="w-48"
+                              value={
+                                shortsLength === "auto"
+                                  ? "auto"
+                                  : [15, 30, 45, 60, 90].includes(shortsLength)
+                                    ? String(shortsLength)
+                                    : "custom"
+                              }
+                              onChange={(v) => {
+                                if (v === "auto") setShortsLength("auto");
+                                else if (v === "custom") setShortsLength(customLen);
+                                else setShortsLength(Number(v));
+                              }}
+                              options={[
+                                {
+                                  value: "auto",
+                                  label: moments === "continuous" ? "Auto (30s)" : "Auto (30–45s)",
+                                },
+                                { value: "15", label: "15s" },
+                                { value: "30", label: "30s" },
+                                { value: "45", label: "45s" },
+                                { value: "60", label: "60s" },
+                                { value: "90", label: "90s" },
+                                { value: "custom", label: "Custom (s)…" },
+                              ]}
+                            />
+                          </div>
+                          {shortsLength !== "auto" && ![15, 30, 45, 60, 90].includes(shortsLength) && (
+                            <div className="flex items-center justify-between gap-2 bg-[#f8fafc] rounded-xl px-3 py-2 border border-[#e2e8f0]">
+                              <span className="text-[11.5px] text-[#64748b]">Duration (10–180s):</span>
+                              <input
+                                type="number"
+                                min={10}
+                                max={180}
+                                value={shortsLength}
+                                onChange={(e) => {
+                                  const n = Math.max(10, Math.min(180, Number(e.target.value) || 30));
+                                  setCustomLen(n);
+                                  setShortsLength(n);
+                                }}
+                                className="w-16 rounded-lg border border-[#e5e7eb] bg-white px-2 py-1 text-xs font-mono text-right"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {mode === "shorts" && moments === "continuous" && (
+                        <div className="flex items-center justify-between gap-3 pt-3">
+                          <div>
+                            <div className="text-[13px] font-semibold text-[#0f172a]">Extra leftover seconds</div>
+                            <div className="text-[11px] text-[#64748b]">
+                              {continuousPlan.remainderSec >= 0.5
+                                ? `${Math.round(continuousPlan.remainderSec)}s left over after ${continuousPlan.baseCount} cuts`
+                                : "Mix short tail across parts or keep tail cut"}
+                            </div>
+                          </div>
+                          <CustomSelect
+                            ariaLabel="Leftover seconds handling"
+                            menuWidthClass="w-56"
+                            value={remainderMode}
+                            onChange={(v) => setRemainderMode(v as RemainderMode)}
+                            options={[
+                              { value: "auto", label: "Smart Mix", hint: "Auto-spread short tail (<45%)" },
+                              { value: "mix", label: "Always Mix Evenly", hint: "Spread across every part" },
+                              { value: "separate", label: "Keep Final Cut", hint: "Keep leftover seconds separate" },
+                            ]}
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-3 pt-3">
+                        <div>
+                          <div className="text-[13px] font-semibold text-[#0f172a]">Aspect ratio</div>
+                          <div className="text-[11px] text-[#64748b]">Smart reframe to fit</div>
+                        </div>
+                        <CustomSelect
+                          ariaLabel="Aspect ratio"
+                          menuWidthClass="w-48"
+                          value={aspect}
+                          onChange={(v) => setAspect(v as Aspect)}
+                          options={[
+                            { value: "9:16", label: "9:16", hint: "Shorts · Reels · TikTok" },
+                            { value: "1:1", label: "1:1", hint: "Square post" },
+                            { value: "4:5", label: "4:5", hint: "Instagram feed" },
+                            { value: "16:9", label: "16:9", hint: "Landscape" },
+                            { value: "original", label: "Original" },
+                          ]}
+                        />
+                      </div>
+
+                      {aspect !== "original" && frameFit === "blur" && (
+                        <div className="pt-3 space-y-1">
+                          <div className="flex justify-between text-[12px]">
+                            <span className="font-semibold text-[#0f172a]">Blur strength</span>
+                            <span className="font-mono text-[#64748b]">{blurStrength}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={60}
+                            value={blurStrength}
+                            onChange={(e) => setBlurStrength(Number(e.target.value))}
+                            className="w-full"
+                          />
+                        </div>
+                      )}
+
+                      {mode !== "reframe" && (
+                        <div className="flex items-center justify-between gap-2 pt-3">
+                          <span className="text-[13px] font-semibold text-[#0f172a]">Captions</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={captionsEnabled}
+                            onClick={() => setCaptionsEnabled((v) => !v)}
+                            className={`relative w-10 h-5 rounded-full transition-colors ${
+                              captionsEnabled ? "bg-[#2563eb]" : "bg-[#cbd5e1]"
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                                captionsEnabled ? "translate-x-5" : ""
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      )}
+
+                      {mode === "shorts" && (
+                        <div className="flex items-center justify-between gap-2 pt-3">
+                          <div>
+                            <div className="text-[13px] font-semibold text-[#0f172a]">Intro title</div>
+                            <div className="text-[11px] text-[#64748b]">Hook title overlay</div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={introTitle}
+                            onClick={() => setIntroTitle((v) => !v)}
+                            className={`relative w-10 h-5 rounded-full transition-colors ${
+                              introTitle ? "bg-[#2563eb]" : "bg-[#cbd5e1]"
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                                introTitle ? "translate-x-5" : ""
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-[#f1f5f9] flex items-center justify-between gap-3">
+                      <span className="text-[11.5px] font-medium text-[#64748b]">
+                        {mode === "shorts"
+                          ? moments === "continuous"
+                            ? `${continuousPlan.count} cuts · ~${Math.round(continuousPlan.perPartMixedTotalSec)}s · ${aspect}`
+                            : `~${estimatedTotal} shorts · ${aspect}`
+                          : aspect}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOptionsOpen(false)}
+                        className="px-4 py-2 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[12.5px] font-semibold transition-colors"
+                      >
+                        Apply &amp; Done
+                      </button>
+                    </div>
+                  </div>
+                </div>,
+                document.body,
+              )}
 
             <button
               type="button"
