@@ -394,9 +394,28 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
     setGenerating(true);
     setGenError("");
     setAiNotice("");
-    setGenProgress(4);
+    setGenProgress(3);
     setGenStep("Extracting audio track…");
     genCancelled.current = false;
+
+    // Strictly monotonic progress guard + gentle bounded trickle so the bar never stalls or moves backwards
+    let highWater = 3;
+    let trickleCeiling = 16;
+    const advanceProgress = (pct: number, step?: string) => {
+      if (step) setGenStep(step);
+      const clamped = Math.min(100, Math.round(pct));
+      if (clamped > highWater) {
+        highWater = clamped;
+        setGenProgress(clamped);
+      }
+    };
+    const trickleTimer = window.setInterval(() => {
+      if (genCancelled.current) return;
+      if (highWater < trickleCeiling) {
+        highWater += 1;
+        setGenProgress(highWater);
+      }
+    }, 900);
 
     try {
       let cues: SubtitleCue[] = [];
@@ -405,7 +424,6 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
       const rangeStart = Math.max(0, Math.min(meta.duration - 1, config.rangeStart ?? 0));
       const rangeEnd = Math.min(meta.duration, Math.max(rangeStart + 1, config.rangeEnd ?? meta.duration));
-      const rangeSpan = Math.max(1, rangeEnd - rangeStart);
       const isTrimmedRange = rangeStart > 0.5 || rangeEnd < meta.duration - 0.5;
 
       // 1. Extract mono 16kHz audio ONLY for [rangeStart, rangeEnd] (natural stereo mix for Gemini songs, center vocal isolation for Whisper)
@@ -417,12 +435,14 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           isTrimmedRange ? rangeStart : undefined,
           isTrimmedRange ? rangeEnd : undefined,
           config.provider === "gemini",
+          (p) => advanceProgress(4 + Math.round(p * 0.14)),
         );
       } catch (audioErr: any) {
         console.warn("Audio extraction fallback:", audioErr);
       }
       if (genCancelled.current) throw new Error("Cancelled");
-      setGenProgress(15);
+      trickleCeiling = 26;
+      advanceProgress(18);
 
       // Guard against browser <video> metadata reporting a shortened/0 duration (e.g., 3s preview) on full videos
       const actualDuration =
@@ -458,6 +478,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         );
 
         try {
+          trickleCeiling = 81;
           const tr = await autoTranscribeVideo({
             file,
             audioTrack: config.audioTrack,
@@ -471,7 +492,11 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             audioSamples,
             windows,
             onStatus: (s) => setGenStep(s),
-            onProgress: (p) => setGenProgress(15 + Math.round(p * 0.65)),
+            onProgress: (p) => {
+              const mapped = 18 + Math.round(p * 0.66);
+              trickleCeiling = Math.min(83, Math.max(trickleCeiling, mapped + 4));
+              advanceProgress(mapped);
+            },
           });
           cues = tr.cues;
           if (tr.detectedLanguage) detectedLanguage = tr.detectedLanguage;
@@ -485,7 +510,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       }
 
       if (genCancelled.current) throw new Error("Cancelled");
-      setGenProgress(84);
+      trickleCeiling = 89;
+      advanceProgress(84);
 
       // 3. Cut shorts inside [rangeStart, resolvedEnd] or keep whole selected range with complete metadata
       let segs: Seg[];
@@ -540,8 +566,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         ];
       }
 
-      setGenProgress(92);
-      setGenStep("Smart auto-reframing speaker…");
+      trickleCeiling = 95;
+      advanceProgress(90, "Smart auto-reframing speaker…");
 
       // 4. Smart Auto-Reframe probe
       let reframe = { zoom: 1, panX: 0, panY: 0 };
@@ -564,7 +590,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             };
           });
           if (probeVid.readyState >= 2) {
-            const seekTo = segs[0] ? Math.min(segs[0].start + 1.5, segs[0].end) : Math.min(2, meta.duration / 2);
+            const seekTo = segs[0] ? Math.min(segs[0].start + 1.5, segs[0].end) : Math.min(2, actualDuration / 2);
             await new Promise<void>((resolve) => {
               const done = () => {
                 probeVid.removeEventListener("seeked", done);
@@ -602,8 +628,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         videoBlob: file,
       };
 
-      setGenProgress(97);
-      setGenStep("Saving project…");
+      trickleCeiling = 99;
+      advanceProgress(96, "Saving project…");
       await saveProject(project);
       await refreshProjects();
 
@@ -614,8 +640,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       setStagedFile(null);
       setStagedMeta(null);
       setUtubeNote("");
+      advanceProgress(100);
       setView("results");
-      setGenProgress(100);
 
       // If user chose Auto post to UTubeFlow, kick off batch send automatically; otherwise show free UTubeFlow upload suggestion popup
       if (config.autoPost !== "off") {
@@ -630,6 +656,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         setGenError(err?.message || "Could not generate shorts for this video.");
       }
     } finally {
+      window.clearInterval(trickleTimer);
       setGenerating(false);
     }
   };
@@ -2754,11 +2781,38 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 <span className="font-mono text-lg font-bold tabular-nums">{genProgress}%</span>
               </div>
 
-              <div className="w-full h-2 rounded-full bg-[#f1f5f9] overflow-hidden">
+              <div className="w-full h-2.5 rounded-full bg-[#f1f5f9] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#0f172a] transition-all duration-300"
-                  style={{ width: `${Math.max(4, genProgress)}%` }}
+                  className="h-full rounded-full bg-[#0f172a] transition-[width] duration-300 ease-out"
+                  style={{ width: `${Math.max(3, genProgress)}%` }}
                 />
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5 text-[10.5px] font-semibold">
+                {[
+                  { label: "1. Audio", at: 18 },
+                  { label: "2. Voice AI", at: 84 },
+                  { label: "3. Smart Cuts", at: 90 },
+                  { label: "4. Frame & Save", at: 100 },
+                ].map((stage, idx, arr) => {
+                  const prevAt = idx === 0 ? 0 : arr[idx - 1].at;
+                  const done = genProgress >= stage.at;
+                  const active = !done && genProgress >= prevAt;
+                  return (
+                    <div
+                      key={stage.label}
+                      className={`rounded-lg px-2 py-1 text-center border transition-colors ${
+                        done
+                          ? "bg-[#0f172a] text-white border-[#0f172a]"
+                          : active
+                            ? "bg-[#f1f5f9] text-[#0f172a] border-[#cbd5e1]"
+                            : "bg-white text-[#94a3b8] border-[#e2e8f0]"
+                      }`}
+                    >
+                      {stage.label}
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="flex items-center justify-between pt-1 text-xs text-[#64748b]">

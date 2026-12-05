@@ -62,15 +62,49 @@ async function getTranscriber(modelId: string): Promise<{ transcriber: any; acti
   }
 
   const alreadyCached = await isModelCached(modelId);
+  // Track per-file byte sizes so loading multi-file ONNX models advances smoothly 0->100% without resetting per file
+  const fileSizes = new Map<string, { loaded: number; total: number }>();
+  let maxModelPct = 0;
   const progress_callback = (p: any) => {
-    if (typeof p?.progress === "number") {
-      self.postMessage({
-        type: "download",
-        file: p?.file ?? "",
-        progress: Math.round(p.progress),
-        cached: alreadyCached,
+    const fileKey = String(p?.file || "model");
+    const total = typeof p?.total === "number" && p.total > 0 ? p.total : 0;
+    const loaded = typeof p?.loaded === "number" && p.loaded >= 0 ? p.loaded : 0;
+    if (total > 0) {
+      const prev = fileSizes.get(fileKey);
+      fileSizes.set(fileKey, {
+        loaded: Math.max(prev?.loaded ?? 0, Math.min(total, loaded)),
+        total: Math.max(prev?.total ?? 0, total),
       });
+    } else if (typeof p?.progress === "number" && p.progress >= 100) {
+      const prev = fileSizes.get(fileKey);
+      if (prev && prev.total > 0) {
+        fileSizes.set(fileKey, { loaded: prev.total, total: prev.total });
+      }
     }
+
+    let sumLoaded = 0;
+    let sumTotal = 0;
+    for (const entry of fileSizes.values()) {
+      sumLoaded += entry.loaded;
+      sumTotal += entry.total;
+    }
+
+    let aggPct = maxModelPct;
+    if (sumTotal > 0) {
+      aggPct = Math.round((sumLoaded / sumTotal) * 100);
+    } else if (typeof p?.progress === "number") {
+      aggPct = Math.round(p.progress);
+    }
+    aggPct = Math.max(maxModelPct, Math.min(100, aggPct));
+    maxModelPct = aggPct;
+
+    self.postMessage({
+      type: "download",
+      file: fileKey,
+      progress: aggPct,
+      overallProgress: Math.round(aggPct * 0.25),
+      cached: alreadyCached,
+    });
   };
 
   const gpu = await getWebGpuInfo();
@@ -579,7 +613,7 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
     let lockedLang = msg.language && msg.language !== "auto" ? msg.language : "";
     let detectedLang = lockedLang || "";
 
-    self.postMessage({ type: "status", text: `Listening to voice (0 / ${slices.length} phrases)…`, progress: 1 });
+    self.postMessage({ type: "status", text: `Listening to voice (0 / ${slices.length} phrases)…`, progress: 25 });
 
     for (let i = 0; i < slices.length; i++) {
       if (aborted) break;
@@ -677,11 +711,13 @@ self.addEventListener("message", async (ev: MessageEvent<WorkerRequest>) => {
       }
 
       processedPlannedSec += sliceDur;
-      const pct = Math.round(((i + 1) / Math.max(1, slices.length)) * 100);
+      const phrasePct = Math.round(((i + 1) / Math.max(1, slices.length)) * 100);
+      const overallPct = 25 + Math.round(((i + 1) / Math.max(1, slices.length)) * 75);
       self.postMessage({
         type: "partial",
         chunks: allChunks,
-        progress: pct,
+        progress: overallPct,
+        phraseProgress: phrasePct,
         processedSec: Math.round(processedPlannedSec),
         totalSec: Math.round(plannedSec),
         detectedLanguage: detectedLang || undefined,

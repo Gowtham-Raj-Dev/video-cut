@@ -309,6 +309,7 @@ export async function extractMonoAudio16k(
   startSec?: number,
   endSec?: number,
   skipCenterFilter = false,
+  onProgress?: (percent: number) => void,
 ): Promise<Float32Array> {
   const ext = (file.name.split(".").pop() || "mp4").toLowerCase();
   // AudioContext decodes track 0 natively in ~1s (vs 15-40s copying & decoding in FFmpeg WASM)
@@ -317,10 +318,13 @@ export async function extractMonoAudio16k(
   if (canTryWebAudio && typeof AudioContext !== "undefined") {
     try {
       onStatus?.("Decoding audio stream…");
+      onProgress?.(18);
       const raw = await file.arrayBuffer();
+      onProgress?.(46);
       const ctx = new AudioContext({ sampleRate: 16000 });
       try {
         const decoded = await ctx.decodeAudioData(raw);
+        onProgress?.(72);
         const clipStart = startSec !== undefined ? Math.max(0, Math.min(decoded.duration, startSec)) : 0;
         const clipEnd =
           endSec !== undefined ? Math.min(decoded.duration, Math.max(clipStart + 0.1, endSec)) : decoded.duration;
@@ -331,8 +335,10 @@ export async function extractMonoAudio16k(
           if (clipStart > 0.05 || clipEnd < decoded.duration - 0.05) {
             const a = Math.max(0, Math.floor(clipStart * 16000));
             const b = Math.min(rawChan.length, Math.ceil(clipEnd * 16000));
+            onProgress?.(100);
             return new Float32Array(rawChan.subarray(a, b));
           }
+          onProgress?.(100);
           return new Float32Array(rawChan);
         }
 
@@ -402,6 +408,7 @@ export async function extractMonoAudio16k(
 
         src.start(0, offsetArg, clipDur);
         const rendered = await offline.startRendering();
+        onProgress?.(100);
         return new Float32Array(rendered.getChannelData(0));
       } finally {
         await ctx.close().catch(() => {});
@@ -412,11 +419,14 @@ export async function extractMonoAudio16k(
   }
 
   onStatus?.("Extracting selected audio track…");
+  onProgress?.(35);
   const ffmpeg = await getFFmpegInstance();
+  onProgress?.(60);
   const stamp = Date.now();
   const inName = `ai_in_${stamp}.${ext}`;
   const outName = `ai_out_${stamp}.wav`;
   await ffmpeg.writeFile(inName, new Uint8Array(await file.arrayBuffer()));
+  onProgress?.(78);
   try {
     const trk = Math.max(0, audioTrack);
     const args = ["-hide_banner", "-y"];
@@ -443,6 +453,7 @@ export async function extractMonoAudio16k(
     );
     await ffmpeg.exec(args);
     const wavBytes = (await ffmpeg.readFile(outName)) as Uint8Array;
+    onProgress?.(100);
     return parseWavPcm16(wavBytes);
   } finally {
     await ffmpeg.deleteFile(inName).catch(() => {});
@@ -528,7 +539,8 @@ function runWorkerTranscribe(
         onStatus?.(d.text);
         if (typeof d.progress === "number") onProgress?.(d.progress);
       } else if (d?.type === "download") {
-        onProgress?.(d.progress);
+        const mapped = typeof d.overallProgress === "number" ? d.overallProgress : Math.round((d.progress ?? 0) * 0.25);
+        onProgress?.(mapped);
         onStatus?.(
           d.cached
             ? `Loading cached speech model (${d.progress}%)…`
@@ -538,10 +550,11 @@ function runWorkerTranscribe(
         if (!inferStartedAt) inferStartedAt = Date.now();
         onProgress?.(d.progress);
         const langHint = d.detectedLanguage ? ` · ${getLanguageLabel(d.detectedLanguage)}` : "";
+        const etaPct = typeof d.phraseProgress === "number" ? d.phraseProgress : d.progress;
         let etaHint = "";
-        if (d.progress >= 8 && d.progress < 100 && inferStartedAt > 0) {
+        if (etaPct >= 8 && etaPct < 100 && inferStartedAt > 0) {
           const elapsed = (Date.now() - inferStartedAt) / 1000;
-          const remain = Math.max(2, Math.round((elapsed / d.progress) * (100 - d.progress)));
+          const remain = Math.max(2, Math.round((elapsed / etaPct) * (100 - etaPct)));
           etaHint = remain >= 60 ? ` · ~${Math.ceil(remain / 60)}m left` : ` · ~${remain}s left`;
         }
         onStatus?.(`Understanding voice ${fmtClock(d.processedSec)} / ${fmtClock(d.totalSec)}${langHint}${etaHint}…`);
@@ -625,6 +638,7 @@ async function transcribeGeminiAudio(
   const perSliceLang: (string | undefined)[] = Array(slices.length).fill(undefined);
   let completed = 0;
 
+  onProgress?.(8);
   onStatus?.(`Gemini AI listening to song & speech (${slices.length} clip${slices.length === 1 ? "" : "s"})…`);
 
   const runSlice = async (i: number) => {
@@ -748,7 +762,7 @@ async function transcribeGeminiAudio(
     perSliceCues[i] = localCues;
 
     completed++;
-    const pct = Math.round((completed / slices.length) * 100);
+    const pct = 12 + Math.round((completed / Math.max(1, slices.length)) * 88);
     onProgress?.(pct);
     onStatus?.(`Gemini AI transcribed ${completed} / ${slices.length} segment${slices.length === 1 ? "" : "s"}…`);
   };
@@ -772,9 +786,12 @@ async function transcribeCloudApi(
   maxWords: number,
   baseOffsetSec: number,
   onStatus?: (s: string) => void,
+  onProgress?: (p: number) => void,
 ): Promise<{ cues: SubtitleCue[]; detectedLanguage?: string }> {
   onStatus?.(`Uploading compressed audio to ${provider === "groq" ? "Groq" : "OpenAI"} Whisper…`);
+  onProgress?.(20);
   const wavBlob = encodeWavBlob(audio, 16000);
+  onProgress?.(45);
   const endpoint =
     provider === "groq"
       ? "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -799,6 +816,7 @@ async function transcribeCloudApi(
     body: form,
   });
 
+  onProgress?.(85);
   if (!res.ok) {
     const errBody = await res.text().catch(() => "");
     throw new Error(`API error (${res.status}): ${errBody.slice(0, 160) || res.statusText}`);
@@ -835,6 +853,14 @@ async function transcribeCloudApi(
 export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<TranscribeOutput> {
   const maxWords = opts.maxWordsPerLine ?? 3;
   const baseOffset = opts.startSec ?? 0;
+  let highWaterPct = 0;
+  const reportMonotonic = (raw: number) => {
+    if (!opts.onProgress) return;
+    const clamped = Math.max(highWaterPct, Math.min(100, Math.round(raw)));
+    highWaterPct = clamped;
+    opts.onProgress(clamped);
+  };
+
   const audio =
     opts.audioSamples ??
     (await extractMonoAudio16k(
@@ -844,6 +870,7 @@ export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<Tran
       opts.startSec,
       opts.endSec,
       opts.provider === "gemini",
+      (p) => reportMonotonic(Math.round(p * 0.12)),
     ));
   if (!audio.length) throw new Error("No audio stream found in this video.");
 
@@ -857,12 +884,23 @@ export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<Tran
       maxWords,
       baseOffset,
       opts.onStatus,
-      opts.onProgress,
+      reportMonotonic,
     );
+    reportMonotonic(100);
     return { cues: gem.cues, audioSamples: audio, detectedLanguage: gem.detectedLanguage };
   }
   if ((opts.provider === "groq" || opts.provider === "openai") && opts.apiKey?.trim()) {
-    const cloud = await transcribeCloudApi(audio, opts.provider, opts.apiKey, opts.language, maxWords, baseOffset, opts.onStatus);
+    const cloud = await transcribeCloudApi(
+      audio,
+      opts.provider,
+      opts.apiKey,
+      opts.language,
+      maxWords,
+      baseOffset,
+      opts.onStatus,
+      reportMonotonic,
+    );
+    reportMonotonic(100);
     return { cues: cloud.cues, audioSamples: audio, detectedLanguage: cloud.detectedLanguage };
   }
 
@@ -877,9 +915,10 @@ export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<Tran
     maxWords,
     opts.windows,
     opts.onStatus,
-    opts.onProgress,
+    reportMonotonic,
     opts.onPartial,
   );
   const cues = chunksToCues(res.chunks, "", durationSec, maxWords, baseOffset);
+  reportMonotonic(100);
   return { cues, audioSamples: audio, detectedLanguage: res.detectedLanguage, aborted: res.aborted };
 }

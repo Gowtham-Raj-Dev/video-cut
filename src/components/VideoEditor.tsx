@@ -1143,7 +1143,7 @@ export function VideoEditor({
           endSec,
           maxWordsPerLine: e.captionStyle.maxWordsPerLine,
           onStatus: setAiStatus,
-          onProgress: setAiProgress,
+          onProgress: (p) => setAiProgress((prev) => Math.max(prev, p)),
           onPartial: (partial) => {
             const curEdit = editRef.current;
             if (!curEdit) return;
