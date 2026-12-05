@@ -549,7 +549,7 @@ export function CreateShortsModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/35 backdrop-blur-[3px] p-3 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[3px] p-0 sm:p-4 overflow-hidden animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="Create shorts"
@@ -558,28 +558,28 @@ export function CreateShortsModal({
       }}
     >
       <div
-        className={`relative w-full ${
+        className={`relative flex flex-col w-full ${
           isWide ? "max-w-[820px]" : "max-w-[460px]"
-        } rounded-[24px] bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] p-4 sm:p-5 text-[#111827] animate-scale-in`}
+        } max-h-[93dvh] sm:max-h-[90vh] rounded-t-[24px] sm:rounded-[24px] bg-white border border-[#e5e7eb] shadow-[0_28px_70px_-16px_rgba(15,23,42,0.28)] overflow-hidden text-[#111827] animate-scale-in`}
       >
-        {/* Compact Top Header */}
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f1f5f9]">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[11px] font-semibold text-[#475569]">
+        {/* Compact Sticky Top Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-5 pt-3.5 sm:pt-4 pb-2.5 sm:pb-3 border-b border-[#f1f5f9] bg-white">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[10.5px] sm:text-[11px] font-semibold text-[#475569] shrink-0">
             <Sparkles className="w-3 h-3 text-[#0f172a]" /> VideoCut
           </span>
 
-          <div className="relative flex flex-col items-center">
+          <div className="relative flex flex-col items-center min-w-0">
             <button
               type="button"
               onClick={() => setModeMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1 text-[18px] font-bold tracking-[-0.02em] text-[#0f172a] hover:opacity-80 transition-opacity"
+              className="inline-flex items-center gap-1 text-[15.5px] sm:text-[18px] font-bold tracking-[-0.02em] text-[#0f172a] hover:opacity-80 transition-opacity truncate max-w-full"
             >
-              <span>{currentModeMeta.title}</span>
-              <ChevronDown className="w-4 h-4 text-[#64748b]" />
+              <span className="truncate">{currentModeMeta.title}</span>
+              <ChevronDown className="w-4 h-4 text-[#64748b] shrink-0" />
             </button>
 
             {modeMenuOpen && (
-              <div className="absolute top-8 z-50 flex items-start gap-2.5">
+              <div className="absolute top-8 left-1/2 -translate-x-1/2 z-50 flex items-start gap-2.5 max-w-[calc(100vw-2rem)]">
                 <div className="w-[175px] rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.2)] p-1.5 text-left">
                   {(["shorts", "captions", "reframe"] as KlapMode[]).map((k) => {
                     const m = MODE_META[k];
@@ -635,23 +635,24 @@ export function CreateShortsModal({
           </button>
         </div>
 
-        {/* Single-Screen Body: Left = Live Shorts Preview + Frame + Cut Mode | Right = Language + Captions + Fonts */}
-        <div
-          className={`mt-3.5 grid gap-4 items-start ${
-            isWide ? "grid-cols-1 md:grid-cols-[270px_1fr]" : "grid-cols-1"
-          }`}
-        >
-          {/* LEFT COLUMN: Live Shorts Preview + Click-to-Adjust Frame + Cut Mode */}
-          <div className="space-y-2.5">
-            <div className="relative rounded-2xl bg-[#0f172a] border border-[#e5e7eb] p-2 flex flex-col items-center justify-center overflow-hidden">
-              <div className="relative flex items-center justify-center h-[186px] w-full">
-                <canvas
-                  ref={previewCanvasRef}
-                  onClick={cycleFrameInModal}
-                  title={aspect === "original" ? "Preview" : "Click to adjust frame (Fill → Blur → Black → Color)"}
-                  className="max-h-[182px] max-w-full w-auto h-auto rounded-lg shadow-md cursor-pointer"
-                />
-              </div>
+        {/* Scrollable Body: Left = Live Shorts Preview + Frame + Cut Mode | Right = Language + Captions + Fonts */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-5 py-3 sm:py-3.5">
+          <div
+            className={`grid gap-3.5 sm:gap-4 items-start ${
+              isWide ? "grid-cols-1 md:grid-cols-[270px_1fr]" : "grid-cols-1"
+            }`}
+          >
+            {/* LEFT COLUMN: Live Shorts Preview + Click-to-Adjust Frame + Cut Mode */}
+            <div className="space-y-2.5 min-w-0">
+              <div className="relative rounded-2xl bg-[#0f172a] border border-[#e5e7eb] p-2 flex flex-col items-center justify-center overflow-hidden">
+                <div className="relative flex items-center justify-center h-[156px] sm:h-[186px] w-full">
+                  <canvas
+                    ref={previewCanvasRef}
+                    onClick={cycleFrameInModal}
+                    title={aspect === "original" ? "Preview" : "Click to adjust frame (Fill → Blur → Black → Color)"}
+                    className="max-h-[152px] sm:max-h-[182px] max-w-full w-auto h-auto rounded-lg shadow-md cursor-pointer"
+                  />
+                </div>
 
               <div className="w-full flex items-center justify-between gap-2 pt-1.5 text-[10.5px] text-white/80 font-mono px-1">
                 <button
@@ -920,7 +921,7 @@ export function CreateShortsModal({
           </div>
 
           {/* RIGHT COLUMN: Languages + Voice AI + Caption Styles & Fonts */}
-          <div className="space-y-3">
+          <div className="space-y-3 min-w-0">
             {/* Separate Language Pills + Voice AI */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -1056,7 +1057,7 @@ export function CreateShortsModal({
 
               {(provider === "gemini" || provider === "groq" || provider === "openai") && (
                 <div className="space-y-1">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5 text-[#64748b] shrink-0" />
                     <input
                       type="password"
@@ -1075,7 +1076,7 @@ export function CreateShortsModal({
                             ? "Paste Groq API key (gsk_...)"
                             : "Paste OpenAI API key (sk-...)"
                       }
-                      className="flex-1 min-w-0 rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
+                      className="flex-1 min-w-[140px] rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1 text-[11.5px] text-[#0f172a] outline-none focus:border-[#0f172a]"
                     />
                     <a
                       href={
@@ -1187,7 +1188,7 @@ export function CreateShortsModal({
 
                 {templateTab === "quick" ? (
                   <>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       {pagePresets.map((p) => (
                         <CaptionStyleCard
                           key={p.id}
@@ -1353,9 +1354,10 @@ export function CreateShortsModal({
             )}
           </div>
         </div>
+      </div>
 
-        {/* Bottom Footer Row */}
-        <div className="mt-3.5 pt-3 border-t border-[#f1f5f9] relative flex items-center justify-between gap-2">
+        {/* Sticky Bottom Footer Row */}
+        <div className="shrink-0 px-4 sm:px-5 py-2.5 sm:py-3 border-t border-[#f1f5f9] bg-white relative flex flex-wrap items-center justify-between gap-2">
           <div className="relative">
             <button
               type="button"
@@ -1404,20 +1406,20 @@ export function CreateShortsModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="relative">
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setOptionsOpen((v) => !v)}
                 aria-label="Clip cutting options"
-                className={`h-10 px-3.5 rounded-xl flex items-center gap-1.5 border text-[12.5px] font-semibold transition-colors ${
+                className={`h-10 px-3 sm:px-3.5 rounded-xl flex items-center gap-1.5 border text-[12px] sm:text-[12.5px] font-semibold transition-colors ${
                   optionsOpen
                     ? "bg-[#0f172a] border-[#0f172a] text-white"
                     : "bg-[#f8fafc] border-[#e5e7eb] text-[#374151] hover:bg-[#f1f5f9]"
                 }`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
-                <span className="hidden sm:inline">Options</span>
+                <span>Options</span>
               </button>
             </div>
 
@@ -1722,9 +1724,9 @@ export function CreateShortsModal({
             <button
               type="button"
               onClick={handleSubmit}
-              className="h-10 px-5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors"
+              className="h-10 px-4 sm:px-5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[12.5px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 sm:flex-initial whitespace-nowrap"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
               {mode === "shorts"
                 ? `Generate ~${estimatedTotal} short${estimatedTotal === 1 ? "" : "s"}`
                 : mode === "captions"

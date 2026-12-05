@@ -30,26 +30,26 @@ export function VideoCutLanding({
       <JsonLd data={jsonLd} />
 
       {/* Clean Pure-White Hero */}
-      <section className="site-chrome relative z-10 text-center max-w-4xl mx-auto pt-14 sm:pt-20 pb-12 sm:pb-16 space-y-6">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-semibold bg-[#f8fafc] text-[#475569] border border-[#e5e7eb]">
-          <Sparkles className="w-3.5 h-3.5 text-[#0f172a]" />
-          {badge}
+      <section className="site-chrome relative z-10 text-center max-w-4xl mx-auto pt-8 sm:pt-20 pb-10 sm:pb-16 space-y-5 sm:space-y-6">
+        <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold bg-[#f8fafc] text-[#475569] border border-[#e5e7eb] max-w-full">
+          <Sparkles className="w-3.5 h-3.5 text-[#0f172a] shrink-0" />
+          <span className="truncate">{badge}</span>
         </div>
 
-        <h1 className="font-display text-[38px] leading-[1.06] sm:text-6xl lg:text-[64px] font-bold tracking-[-0.03em] text-[#0f172a]">
+        <h1 className="font-display text-[30px] leading-[1.08] sm:text-6xl lg:text-[64px] font-bold tracking-[-0.03em] text-[#0f172a]">
           {headlineStart}
           <br className="hidden sm:block" /> {headlineHighlight}
         </h1>
 
-        <p className="text-base sm:text-lg text-[#64748b] max-w-2xl mx-auto leading-relaxed">
+        <p className="text-[14.5px] sm:text-lg text-[#64748b] max-w-2xl mx-auto leading-relaxed px-1 sm:px-0">
           {lead}
         </p>
 
         {/* Primary Generate CTA -> Opens dedicated upload & Shorts generator page (/cutter/) */}
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3 pt-1 sm:pt-2">
           <Link
             href="/cutter/"
-            className="h-12 px-7 rounded-2xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[15px] font-semibold inline-flex items-center gap-2 shadow-sm transition-colors"
+            className="h-11 sm:h-12 px-6 sm:px-7 rounded-2xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[14.5px] sm:text-[15px] font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
           >
             <Sparkles className="w-4 h-4" />
             Generate Shorts
@@ -57,13 +57,13 @@ export function VideoCutLanding({
           </Link>
           <Link
             href="#utubeflow"
-            className="h-12 px-5 rounded-2xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[14px] font-semibold inline-flex items-center gap-2 transition-colors"
+            className="h-11 sm:h-12 px-5 rounded-2xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13.5px] sm:text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
           >
             Connect UTubeFlow
           </Link>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 pt-1 sm:pt-2">
           {[
             { icon: Languages, text: "Tamil · English · Hindi · Kannada · Telugu" },
             { icon: Captions, text: "Auto Voice Captions" },
@@ -75,16 +75,16 @@ export function VideoCutLanding({
           ].map(({ icon: Icon, text }) => (
             <span
               key={text}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#f8fafc] text-[#334155] border border-[#e5e7eb]"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-medium bg-[#f8fafc] text-[#334155] border border-[#e5e7eb] max-w-full"
             >
-              <Icon className="w-3.5 h-3.5 text-[#0f172a]" />
-              {text}
+              <Icon className="w-3.5 h-3.5 text-[#0f172a] shrink-0" />
+              <span className="truncate">{text}</span>
             </span>
           ))}
         </div>
 
         {/* Clean Pure-White Workflow Preview Card */}
-        <div className="mt-8 rounded-3xl border border-[#e5e7eb] bg-[#f8fafc] p-4 sm:p-6 text-left">
+        <div className="mt-6 sm:mt-8 rounded-3xl border border-[#e5e7eb] bg-[#f8fafc] p-3.5 sm:p-6 text-left">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[
               {

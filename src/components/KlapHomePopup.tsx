@@ -41,7 +41,7 @@ export function KlapHomePopup() {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="w-full max-w-md rounded-3xl bg-white border border-[#e5e7eb] shadow-[0_32px_80px_-16px_rgba(15,23,42,0.28)] p-6 sm:p-7 space-y-4 text-[#0f172a] animate-scale-in">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl bg-white border border-[#e5e7eb] shadow-[0_32px_80px_-16px_rgba(15,23,42,0.28)] p-5 sm:p-7 space-y-4 text-[#0f172a] animate-scale-in">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="w-11 h-11 rounded-2xl bg-[#0f172a] text-white flex items-center justify-center shrink-0 shadow-sm">

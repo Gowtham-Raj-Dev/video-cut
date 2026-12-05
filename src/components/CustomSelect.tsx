@@ -95,13 +95,13 @@ export function CustomSelect({
 
   const btnCls =
     variant === "inline"
-      ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f8fafc] border border-[#e5e7eb] hover:border-[#cbd5e1] text-[12.5px] font-semibold text-[#0f172a] transition-colors"
+      ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f8fafc] border border-[#e5e7eb] hover:border-[#cbd5e1] text-[12px] sm:text-[12.5px] font-semibold text-[#0f172a] transition-colors max-w-full min-w-0"
       : variant === "full"
-        ? "w-full flex items-center justify-between gap-2 rounded-xl border border-[#e5e7eb] bg-white hover:border-[#cbd5e1] px-3 py-2 text-[12.5px] font-medium text-[#0f172a] transition-colors"
-        : "inline-flex items-center justify-between gap-1.5 rounded-xl border border-[#e5e7eb] bg-white hover:border-[#cbd5e1] px-3 py-1.5 text-[12.5px] font-semibold text-[#0f172a] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors min-w-[96px]";
+        ? "w-full flex items-center justify-between gap-2 rounded-xl border border-[#e5e7eb] bg-white hover:border-[#cbd5e1] px-3 py-2 text-[12.5px] font-medium text-[#0f172a] transition-colors max-w-full min-w-0"
+        : "inline-flex items-center justify-between gap-1.5 rounded-xl border border-[#e5e7eb] bg-white hover:border-[#cbd5e1] px-3 py-1.5 text-[12.5px] font-semibold text-[#0f172a] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors min-w-[84px] max-w-full";
 
   return (
-    <div className={`relative ${variant === "full" ? "w-full" : "inline-block"}`}>
+    <div className={`relative min-w-0 max-w-full ${variant === "full" ? "w-full" : "inline-block"}`}>
       <button
         ref={btnRef}
         type="button"
@@ -128,7 +128,7 @@ export function CustomSelect({
               minWidth: coords?.minWidth ?? 180,
               maxHeight: coords?.maxHeight ?? 260,
             }}
-            className={`z-[150] ${menuWidthClass} overflow-y-auto rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_22px_55px_-12px_rgba(15,23,42,0.28)] p-1.5 text-left`}
+            className={`z-[150] ${menuWidthClass} max-w-[calc(100vw-20px)] overflow-y-auto rounded-2xl bg-white border border-[#e5e7eb] shadow-[0_22px_55px_-12px_rgba(15,23,42,0.28)] p-1.5 text-left`}
           >
             {options.map((opt) => {
               const active = opt.value === value;

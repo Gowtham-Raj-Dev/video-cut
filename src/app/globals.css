@@ -86,6 +86,8 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 80px;
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -94,6 +96,7 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
+  overflow-x: clip;
   font-family: var(--font-sans);
   transition: background-color 0.3s var(--ease), color 0.3s var(--ease);
 }

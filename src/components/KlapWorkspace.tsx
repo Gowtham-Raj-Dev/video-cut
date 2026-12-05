@@ -1319,16 +1319,16 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       {/* Top Klap-style Pure White Header (when fullPage /cutter/) */}
       {fullPage && !embedded && (
         <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-sm border-b border-[#f1f5f9]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
             <button
               type="button"
               onClick={() => setView("videos")}
-              className="flex items-center gap-2.5 text-left"
+              className="flex items-center gap-2 sm:gap-2.5 text-left shrink-0"
             >
-              <span className="w-8 h-8 rounded-lg bg-[#0f172a] text-white flex items-center justify-center">
+              <span className="w-8 h-8 rounded-lg bg-[#0f172a] text-white flex items-center justify-center shrink-0">
                 <Scissors className="w-4 h-4" />
               </span>
-              <span className="font-display font-bold text-[18px] tracking-tight text-[#0f172a]">
+              <span className="font-display font-bold text-[16px] sm:text-[18px] tracking-tight text-[#0f172a]">
                 VideoCut
               </span>
             </button>
@@ -1366,13 +1366,23 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
               )}
             </nav>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {!embedded && (
+                <a
+                  href={KLAP_AFFILIATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="sm:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border border-[#e5e7eb] bg-[#f8fafc] text-[#0f172a] font-semibold text-[11.5px] whitespace-nowrap"
+                >
+                  Klap AI <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="h-9 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="h-8 sm:h-9 px-3 sm:px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[12px] sm:text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 New video
               </button>
             </div>
@@ -1382,9 +1392,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
       {/* ==================== VIEW 1: VIDEOS HOME (Screenshot 1) ==================== */}
       {view === "videos" && (
-        <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-10 sm:py-14 space-y-10">
-          <div className="space-y-6">
-            <h1 className="font-display text-3xl sm:text-[34px] font-bold tracking-[-0.02em] text-[#0f172a]">
+        <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 py-6 sm:py-14 space-y-8 sm:space-y-10">
+          <div className="space-y-4 sm:space-y-6">
+            <h1 className="font-display text-2xl sm:text-[34px] font-bold tracking-[-0.02em] text-[#0f172a]">
               Videos
             </h1>
 
@@ -1401,42 +1411,44 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 const f = e.dataTransfer.files?.[0];
                 if (f) handleSelectFile(f);
               }}
-              className={`flex items-center gap-3 rounded-2xl bg-white p-2 pl-4 border transition-all shadow-[0_8px_30px_-10px_rgba(15,23,42,0.1)] ${
+              className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-2xl bg-white p-2.5 sm:p-2 sm:pl-4 border transition-all shadow-[0_8px_30px_-10px_rgba(15,23,42,0.1)] ${
                 dragOver ? "border-[#3b82f6] ring-4 ring-[#3b82f6]/10" : "border-[#e5e7eb]"
               }`}
             >
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex-1 min-w-0 flex items-center gap-3 text-left py-2"
-              >
-                <span className="w-8 h-8 rounded-xl bg-[#f8fafc] border border-[#e5e7eb] flex items-center justify-center text-[#374151] shrink-0">
-                  {probing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                </span>
-                <span className="truncate text-[14.5px] text-[#64748b]">
-                  {stagedFile ? (
-                    <span className="font-medium text-[#0f172a]">{stagedFile.name}</span>
-                  ) : dragOver ? (
-                    "Release to upload your video…"
-                  ) : (
-                    "Drop a video file or click to choose (Tamil, English, Hindi, Kannada, Telugu…)"
-                  )}
-                </span>
-              </button>
-
-              {stagedFile && (
+              <div className="flex items-center gap-2 flex-1 min-w-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    setStagedFile(null);
-                    setStagedMeta(null);
-                  }}
-                  className="w-8 h-8 rounded-lg text-[#94a3b8] hover:text-[#0f172a] flex items-center justify-center"
-                  aria-label="Clear file"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex-1 min-w-0 flex items-center gap-2.5 sm:gap-3 text-left py-1.5 sm:py-2"
                 >
-                  <X className="w-4 h-4" />
+                  <span className="w-8 h-8 rounded-xl bg-[#f8fafc] border border-[#e5e7eb] flex items-center justify-center text-[#374151] shrink-0">
+                    {probing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                  </span>
+                  <span className="truncate text-[13.5px] sm:text-[14.5px] text-[#64748b]">
+                    {stagedFile ? (
+                      <span className="font-medium text-[#0f172a]">{stagedFile.name}</span>
+                    ) : dragOver ? (
+                      "Release to upload your video…"
+                    ) : (
+                      "Drop a video or tap to choose (Tamil, English, Hindi…)"
+                    )}
+                  </span>
                 </button>
-              )}
+
+                {stagedFile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStagedFile(null);
+                      setStagedMeta(null);
+                    }}
+                    className="w-8 h-8 rounded-lg text-[#94a3b8] hover:text-[#0f172a] flex items-center justify-center shrink-0"
+                    aria-label="Clear file"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -1445,7 +1457,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   if (stagedFile && stagedMeta) setModalOpen(true);
                   else fileInputRef.current?.click();
                 }}
-                className="h-11 px-5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13.5px] font-semibold inline-flex items-center gap-2 shrink-0 transition-colors"
+                className="w-full sm:w-auto h-10 sm:h-11 px-5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
               >
                 <Sparkles className="w-4 h-4" />
                 Generate
@@ -1453,7 +1465,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             </div>
 
             {/* Quick sample links */}
-            <div className="flex flex-wrap items-center gap-3 text-xs text-[#64748b]">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs text-[#64748b]">
               <span>Quick try:</span>
               <button
                 type="button"
@@ -1475,7 +1487,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   Multi-audio MKV (Tamil/Hindi/Telugu)
                 </button>
               )}
-              <span className="ml-auto text-[11.5px] text-[#94a3b8]">
+              <span className="w-full sm:w-auto sm:ml-auto text-[11.5px] text-[#94a3b8]">
                 100% browser private · No watermark
               </span>
             </div>
@@ -1601,44 +1613,44 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
       {/* ==================== VIEW 2: SHORTS RESULTS PAGE (Screenshot 6) ==================== */}
       {view === "results" && activeProject && (
-        <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-8 sm:py-10 space-y-6">
+        <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 py-5 sm:py-10 space-y-5 sm:space-y-6">
           {/* Breadcrumb */}
-          <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-[#64748b]">
+          <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] sm:text-[13px] text-[#64748b]">
             <button
               type="button"
               onClick={() => setView("videos")}
-              className="hover:text-[#0f172a] font-medium inline-flex items-center gap-1"
+              className="hover:text-[#0f172a] font-medium inline-flex items-center gap-1 shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Videos
             </button>
-            <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8]" />
-            <span className="truncate max-w-[420px] text-[#374151]" title={activeProject.fileName}>
+            <ChevronRight className="w-3.5 h-3.5 text-[#94a3b8] shrink-0" />
+            <span className="truncate max-w-[55vw] sm:max-w-[420px] text-[#374151]" title={activeProject.fileName}>
               {activeProject.fileName}
             </span>
-            <span className="font-mono text-[#64748b]">({formatTime(activeProject.duration)})</span>
+            <span className="font-mono text-[#64748b] shrink-0">({formatTime(activeProject.duration)})</span>
             {activeProject.detectedLanguage && (
-              <span className="ml-2 px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#0f172a] text-[11px] font-semibold">
+              <span className="px-2 py-0.5 rounded-full bg-[#f1f5f9] text-[#0f172a] text-[11px] font-semibold">
                 {getLanguageLabel(activeProject.detectedLanguage)}
               </span>
             )}
           </div>
 
           {/* Title + Actions Header (Screenshot 6) */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
-              <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-[#0f172a]">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-[#0f172a]">
                 {activeProject.config.mode === "shorts" ? "Shorts" : "Video"}
               </h1>
-              <span className="text-2xl font-normal text-[#94a3b8] tabular-nums">
+              <span className="text-xl sm:text-2xl font-normal text-[#94a3b8] tabular-nums">
                 {activeProject.segs.length}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={addCustomShortSeg}
-                className="h-9 px-3 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="h-9 px-3 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[12.5px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add cut
@@ -1647,7 +1659,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => setModalOpen(true)}
-                className="h-9 px-3.5 rounded-xl bg-[#f3f4f6] hover:bg-[#e5e7eb] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="h-9 px-3.5 rounded-xl bg-[#f3f4f6] hover:bg-[#e5e7eb] text-[#0f172a] text-[12.5px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Re-generate
@@ -1657,7 +1669,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 type="button"
                 disabled={!!batchWorking}
                 onClick={() => handleBatchAction("zip")}
-                className="h-9 px-3.5 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className="h-9 px-3.5 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[12.5px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
               >
                 {batchWorking === "zip" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderArchive className="w-3.5 h-3.5" />}
                 Download ZIP
@@ -1667,9 +1679,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 type="button"
                 disabled={!!batchWorking}
                 onClick={() => handleBatchAction("utubeflow")}
-                className="h-9 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className="h-9 px-3.5 sm:px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[12.5px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap"
               >
-                {batchWorking === "utubeflow" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarClock className="w-3.5 h-3.5" />}
+                {batchWorking === "utubeflow" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarClock className="w-3.5 h-3.5 shrink-0" />}
                 Schedule · UTubeFlow
               </button>
             </div>
@@ -1751,7 +1763,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
           {/* Horizontal Clip Indicator Bar (Screenshot 6) */}
           {activeProject.segs.length > 1 && (
-            <div className="grid gap-2 py-1" style={{ gridTemplateColumns: `repeat(${activeProject.segs.length}, minmax(0, 1fr))` }}>
+            <div className="grid gap-1 sm:gap-2 py-1" style={{ gridTemplateColumns: `repeat(${activeProject.segs.length}, minmax(0, 1fr))` }}>
               {activeProject.segs.map((s, idx) => (
                 <button
                   key={s.id}
@@ -1788,10 +1800,10 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                     cardRefs.current[seg.id] = el;
                   }}
                   onMouseEnter={() => setActiveSegIdx(idx)}
-                  className="py-8 first:pt-2 grid grid-cols-1 md:grid-cols-[265px_1fr] gap-6 lg:gap-10 items-start"
+                  className="py-6 sm:py-8 first:pt-2 grid grid-cols-1 md:grid-cols-[265px_1fr] gap-5 lg:gap-10 items-start"
                 >
                   {/* Left: 9:16 Live Preview + Frame Style Controls + Direct Download & Post to YouTube */}
-                  <div className="w-full max-w-[265px] mx-auto md:mx-0 space-y-2.5">
+                  <div className="w-full max-w-[300px] sm:max-w-[265px] mx-auto md:mx-0 space-y-2.5 min-w-0">
                     {(() => {
                       const segFrame = resolveSegFrame(activeProject, seg);
                       const frameOpen = frameEditorSegId === seg.id;
@@ -2093,7 +2105,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                                   />
                                 </div>
 
-                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#e2e8f0]">
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#e2e8f0]">
                                   <span className="text-[#475569] font-semibold">Speed</span>
                                   <div className="flex items-center gap-1">
                                     {[1, 1.15, 1.25].map((sp) => (
@@ -2113,9 +2125,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                                   </div>
                                 </div>
 
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="text-[#475569] font-semibold">Look</span>
-                                  <div className="flex items-center gap-1">
+                                  <div className="flex flex-wrap items-center gap-1">
                                     {(
                                       [
                                         ["Clean", { look: "none", contrast: 100, saturation: 100 }],
@@ -2363,7 +2375,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                           className="w-full font-display text-xl font-bold text-[#0f172a] border-b-2 border-[#0f172a] outline-none pb-1"
                         />
                       ) : (
-                        <h2 className="font-display text-[20px] sm:text-[22px] font-bold text-[#0f172a] leading-snug">
+                        <h2 className="font-display text-[18px] sm:text-[22px] font-bold text-[#0f172a] leading-snug break-words">
                           {seg.title?.trim() || `Short #${rank}`}{" "}
                           <span className="font-normal text-[#64748b] tabular-nums">
                             ({formatTime(clipDur)})
@@ -2586,7 +2598,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                           </div>
                         </div>
                       ) : transcriptText ? (
-                        <p className="text-[14px] leading-[1.7] text-[#334155]">
+                        <p className="text-[13.5px] sm:text-[14px] leading-[1.7] text-[#334155] break-words">
                           {transcriptText}
                         </p>
                       ) : (

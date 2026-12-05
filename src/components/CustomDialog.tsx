@@ -125,7 +125,7 @@ export default function AppDialogHost() {
       onClick={() => finish(false)}
     >
       <div
-        className="relative w-full max-w-md rounded-3xl bg-white border border-[#e5e7eb] shadow-2xl p-6 text-[#0f172a]"
+        className="relative w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-3xl bg-white border border-[#e5e7eb] shadow-2xl p-5 sm:p-6 text-[#0f172a]"
         onClick={(e) => e.stopPropagation()}
       >
         <button
