@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { CreateShortsModal } from "@/components/CreateShortsModal";
 import { appAlert, appConfirm } from "@/components/CustomDialog";
+import { KlapHomePopup } from "@/components/KlapHomePopup";
 import { ShortPreviewPlayer } from "@/components/ShortPreviewPlayer";
 import { VideoEditor, VideoEditorSeed } from "@/components/VideoEditor";
 import { detectAutoReframePan, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
@@ -180,6 +181,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
   // Processing state
   const [generating, setGenerating] = useState(false);
+  const [genMode, setGenMode] = useState<KlapGenerationConfig["mode"]>("shorts");
   const [genStep, setGenStep] = useState("");
   const [genProgress, setGenProgress] = useState(0);
   const [genError, setGenError] = useState("");
@@ -393,6 +395,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
     setModalOpen(false);
     setGenerating(true);
+    setGenMode(config.mode);
     setGenError("");
     setAiNotice("");
     setGenProgress(3);
@@ -2731,25 +2734,26 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
                     setUtubeSuggestOpen(false);
                     handleBatchAction("utubeflow");
                   }}
-                  className="h-10 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 flex-1 transition-colors"
+                  className="w-full sm:w-auto sm:flex-1 min-h-[42px] h-10 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  Send to UTubeFlow (Free)
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  <span>Send to UTubeFlow (Free)</span>
                 </button>
                 <a
                   href={UTUBEFLOW_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="h-10 px-4 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full sm:w-auto min-h-[42px] h-10 px-4 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
                 >
-                  Open UTubeFlow <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open UTubeFlow</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </a>
               </div>
 
@@ -2798,7 +2802,13 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   <Loader2 className="w-5 h-5 animate-spin text-[#0f172a]" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-display text-base font-bold">Creating your shorts…</div>
+                  <div className="font-display text-base font-bold">
+                    {genMode === "captions"
+                      ? "Adding captions to video…"
+                      : genMode === "reframe"
+                        ? "Reframing your video…"
+                        : "Creating your shorts…"}
+                  </div>
                   <div className="text-xs text-[#64748b] truncate mt-0.5">{genStep || "Processing…"}</div>
                 </div>
                 <span className="font-mono text-lg font-bold tabular-nums">{genProgress}%</span>
@@ -2811,12 +2821,12 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 />
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5 text-[10.5px] font-semibold">
+              <div className="rounded-2xl bg-[#f8fafc] border border-[#e5e7eb] p-1.5 grid grid-cols-4 gap-1.5">
                 {[
-                  { label: "1. Audio", at: 18 },
-                  { label: "2. Voice AI", at: 84 },
-                  { label: "3. Smart Cuts", at: 90 },
-                  { label: "4. Frame & Save", at: 100 },
+                  { num: 1, label: "Audio", at: 18 },
+                  { num: 2, label: "Voice AI", at: 84 },
+                  { num: 3, label: genMode === "shorts" ? "Cuts" : "Video", at: 90 },
+                  { num: 4, label: "Save", at: 100 },
                 ].map((stage, idx, arr) => {
                   const prevAt = idx === 0 ? 0 : arr[idx - 1].at;
                   const done = genProgress >= stage.at;
@@ -2824,15 +2834,26 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   return (
                     <div
                       key={stage.label}
-                      className={`rounded-lg px-2 py-1 text-center border transition-colors ${
+                      className={`h-9 rounded-xl px-1.5 flex items-center justify-center gap-1.5 border text-[11px] font-semibold transition-all ${
                         done
-                          ? "bg-[#0f172a] text-white border-[#0f172a]"
+                          ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
                           : active
-                            ? "bg-[#f1f5f9] text-[#0f172a] border-[#cbd5e1]"
-                            : "bg-white text-[#94a3b8] border-[#e2e8f0]"
+                            ? "bg-white text-[#0f172a] border-[#cbd5e1] shadow-sm ring-1 ring-[#0f172a]/10"
+                            : "bg-transparent text-[#94a3b8] border-transparent"
                       }`}
                     >
-                      {stage.label}
+                      <span
+                        className={`w-4 h-4 rounded-full text-[9.5px] font-bold flex items-center justify-center shrink-0 ${
+                          done
+                            ? "bg-emerald-500 text-white"
+                            : active
+                              ? "bg-[#0f172a] text-white animate-pulse"
+                              : "bg-[#e2e8f0] text-[#64748b]"
+                        }`}
+                      >
+                        {done ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : stage.num}
+                      </span>
+                      <span className="truncate whitespace-nowrap">{stage.label}</span>
                     </div>
                   );
                 })}
@@ -2856,6 +2877,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           </div>,
           document.body,
         )}
+
+      {fullPage && <KlapHomePopup suppressed={embedded || generating || modalOpen || utubeSuggestOpen} />}
     </div>
   );
 }

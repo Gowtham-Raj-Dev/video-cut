@@ -12,6 +12,7 @@ import {
   KeyRound,
   Layers,
   Scan,
+  Scissors,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -635,8 +636,88 @@ export function CreateShortsModal({
           </button>
         </div>
 
-        {/* Scrollable Body: Left = Live Shorts Preview + Frame + Cut Mode | Right = Language + Captions + Fonts */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-5 py-3 sm:py-3.5">
+        {/* Scrollable Body: Workflow Choice + Left Preview/Cut Plan + Right Language/AI/Captions */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-5 py-3 sm:py-3.5 space-y-3">
+          {/* Explicit Workflow Question: Cut into Shorts vs Captions Only vs Reframe */}
+          <div className="rounded-2xl bg-[#f8fafc] border border-[#e5e7eb] p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[11px] font-bold text-[#0f172a]">
+                What do you want to create?
+              </span>
+              <span className="text-[10.5px] font-medium text-[#64748b] hidden sm:inline">
+                {mode === "shorts"
+                  ? "Cuts video into vertical or square Shorts"
+                  : mode === "captions"
+                    ? "Keeps full video intact · adds animated captions only"
+                    : "Adjusts frame & speaker tracking only"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              {(
+                [
+                  {
+                    id: "shorts" as KlapMode,
+                    icon: Scissors,
+                    title: "Cut into Shorts",
+                    desc: "Cut clips / 0s-miss parts + captions",
+                  },
+                  {
+                    id: "captions" as KlapMode,
+                    icon: CaptionsIcon,
+                    title: "Captions Only",
+                    desc: "No cut · Full video + lyrics/captions",
+                  },
+                  {
+                    id: "reframe" as KlapMode,
+                    icon: Scan,
+                    title: "Reframe Only",
+                    desc: "Resize 9:16 aspect · no captions",
+                  },
+                ]
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = mode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setMode(item.id);
+                      if (item.id === "captions") {
+                        setCaptionsEnabled(true);
+                      } else if (item.id === "reframe") {
+                        setCaptionsEnabled(false);
+                      }
+                    }}
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition-all ${
+                      active
+                        ? "bg-[#0f172a] text-white border-[#0f172a] shadow-sm"
+                        : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        active ? "bg-white/15 text-white" : "bg-[#f1f5f9] text-[#0f172a]"
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11.5px] font-bold leading-tight truncate">{item.title}</span>
+                      <span
+                        className={`block text-[10px] leading-tight mt-0.5 truncate ${
+                          active ? "text-white/75" : "text-[#64748b]"
+                        }`}
+                      >
+                        {item.desc}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div
             className={`grid gap-3.5 sm:gap-4 items-start ${
               isWide ? "grid-cols-1 md:grid-cols-[270px_1fr]" : "grid-cols-1"
@@ -718,6 +799,42 @@ export function CreateShortsModal({
                   />
                   <span className="text-[10px] font-bold text-white drop-shadow">+</span>
                 </label>
+              </div>
+            )}
+
+            {/* Full-Video Captions Quick Output Shape */}
+            {mode === "captions" && (
+              <div className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-2.5 space-y-1.5 text-left">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10.5px] font-bold text-[#0f172a]">Full video (No cuts)</span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-white border border-[#e5e7eb] text-[10px] font-semibold text-[#0f172a]">
+                    {formatTime(duration)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setAspect("original")}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                      aspect === "original"
+                        ? "bg-[#0f172a] text-white border-[#0f172a]"
+                        : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    Original Size
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAspect("9:16")}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                      aspect === "9:16"
+                        ? "bg-[#0f172a] text-white border-[#0f172a]"
+                        : "bg-white text-[#334155] border-[#e2e8f0] hover:border-[#cbd5e1]"
+                    }`}
+                  >
+                    9:16 Reels
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1730,7 +1847,7 @@ export function CreateShortsModal({
               {mode === "shorts"
                 ? `Generate ~${estimatedTotal} short${estimatedTotal === 1 ? "" : "s"}`
                 : mode === "captions"
-                  ? "Generate captions"
+                  ? "Add Captions (No Cut)"
                   : "Reframe video"}
             </button>
           </div>
