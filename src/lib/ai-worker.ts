@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { env, pipeline } from "@huggingface/transformers";
+import { cleanCaptionText, indicToTamil } from "./indic-text";
 
 // Always fetch models from Hugging Face Hub and cache in browser CacheStorage.
 env.allowLocalModels = false;
@@ -223,20 +224,17 @@ function normalizeSlice(samples: Float32Array, rms: number, peak: number): Float
   return out;
 }
 
-const HALLUCINATIONS = [
-  "thanks for watching",
-  "thank you for watching",
-  "subscribe",
-  "amara.org",
-  "subtitles by",
-  "captioned by",
-  "mbc",
-  "நரேந்திரமோடி",
-  "நரேந்திர மோடி",
-  "குடியுரிமை திருத்த",
-  "இதுதொடர்பாக பிரதமர்",
-  "வாழ்த்துச் செய்தியில்",
-];
+/** Dropped only when the whole line is just this phrase ("channel-a subscribe pannunga" is real speech). */
+const HALLUCINATIONS = ["thanks for watching", "thank you for watching", "subscribe", "amara.org", "subtitles by", "captioned by", "mbc"];
+/** Tamil news lines the model invents over music: dropped wherever they appear. */
+const TAMIL_NEWS_HALLUCINATIONS = ["நரேந்திரமோடி", "குடியுரிமை திருத்த", "இதுதொடர்பாக பிரதமர்", "வாழ்த்துச் செய்தியில்"];
+
+function isHallucinated(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (TAMIL_NEWS_HALLUCINATIONS.some((h) => lower.includes(h))) return true;
+  const bare = lower.replace(/[^\p{L}\p{N}.]+/gu, " ").trim();
+  return HALLUCINATIONS.some((h) => bare.includes(h) && bare.length <= h.length + 6);
+}
 
 /**
  * Normalizes Indic / Tamil Unicode orthography cleanly:
@@ -244,8 +242,7 @@ const HALLUCINATIONS = [
  * removes invalid word-leading vowel signs, and collapses accidental duplicate combining marks.
  */
 function normalizeIndicText(raw: string): string {
-  return raw
-    .normalize("NFC")
+  return cleanCaptionText(raw)
     .replace(/\s+([\u0BBE-\u0BCD\u0BD7\u093E-\u094D\u0C3E-\u0C4D\u0CBE-\u0CCD\u0D3E-\u0D4D])/g, "$1")
     .replace(/([\u0BBE-\u0BCD\u0BD7])\1+/g, "$1")
     .replace(/(^|\s)[\u0B82\u0BBE-\u0BCD\u0BD7]+/g, "$1")
@@ -505,11 +502,12 @@ function detectVadPhraseSlices(
  * Strips hallucinations, normalizes Tamil/Indic Unicode orthography, and strips stray noise tokens.
  */
 function filterByTargetLanguage(raw: string, language: string): string {
-  const text = collapseWordLoops(normalizeIndicText(raw));
+  let text = collapseWordLoops(normalizeIndicText(raw));
   if (!text) return "";
-  const lower = text.toLowerCase();
-  if (HALLUCINATIONS.some((h) => lower === h || lower.includes(h))) return "";
+  if (isHallucinated(text)) return "";
   if (!language || language === "auto") return text;
+  // Tamil speech that came out in Malayalam / Telugu / Hindi letters: move it back to Tamil instead of losing it.
+  if (language === "tamil") text = indicToTamil(text);
 
   const ranges: Record<string, RegExp> = {
     tamil: /[\u0B80-\u0BFF]/,

@@ -69,7 +69,8 @@ const capTitan = Titan_One({ subsets: ["latin"], weight: ["400"], variable: "--f
 const capSpace = Space_Grotesk({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-cap-space", display: "swap" });
 const capMarker = Permanent_Marker({ subsets: ["latin"], weight: ["400"], variable: "--font-cap-marker", display: "swap" });
 const capPlayfair = Playfair_Display({ subsets: ["latin"], weight: ["700", "800"], variable: "--font-cap-playfair", display: "swap" });
-const capTamil = Noto_Sans_Tamil({ subsets: ["tamil"], weight: ["600", "700", "800"], variable: "--font-cap-tamil", display: "swap" });
+// Every weight a caption font uses (Bebas/Anton 400 … Montserrat/Rubik 900), so Tamil letters match the style.
+const capTamil = Noto_Sans_Tamil({ subsets: ["tamil"], weight: ["400", "600", "700", "800", "900"], variable: "--font-cap-tamil", display: "swap" });
 const capDevanagari = Noto_Sans_Devanagari({ subsets: ["devanagari"], weight: ["600", "700", "800"], variable: "--font-cap-devanagari", display: "swap" });
 const capTelugu = Noto_Sans_Telugu({ subsets: ["telugu"], weight: ["600", "700", "800"], variable: "--font-cap-telugu", display: "swap" });
 const capKannada = Noto_Sans_Kannada({ subsets: ["kannada"], weight: ["600", "700", "800"], variable: "--font-cap-kannada", display: "swap" });

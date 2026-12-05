@@ -581,6 +581,30 @@ export function getCaptionFontWeight(fontId: CaptionFontId): number {
   return (CAPTION_FONTS.find((f) => f.id === fontId) ?? CAPTION_FONTS[0]).weight;
 }
 
+/** Letters of every script the captions may use: the browser fetches the font files that cover them. */
+const FONT_SAMPLE = "Aa1 தமிழ் எழுத்து हिन्दी తెలుగు ಕನ್ನಡ";
+const fontJobs = new Map<string, Promise<void>>();
+
+/**
+ * A canvas never waits for a web font: until the Tamil font file has arrived it draws with whatever the
+ * system has (or nothing on some phones), so captions came out missing letters. This fetches the caption
+ * font and the Tamil / Hindi / Telugu / Kannada fonts (every weight used) and resolves when they are ready,
+ * or after 6 s at most.
+ */
+export function ensureCaptionFonts(fontId: CaptionFontId): Promise<void> {
+  if (typeof document === "undefined" || !document.fonts?.load) return Promise.resolve();
+  const family = resolveCaptionFontFamily(fontId);
+  const weight = getCaptionFontWeight(fontId);
+  const key = `${weight}|${family}`;
+  let job = fontJobs.get(key);
+  if (!job) {
+    const loads = [weight, 600, 700, 800].map((w) => document.fonts.load(`${w} 48px ${family}`, FONT_SAMPLE).catch(() => []));
+    job = Promise.race([Promise.all(loads).then(() => undefined), new Promise<void>((r) => setTimeout(r, 6000))]);
+    fontJobs.set(key, job);
+  }
+  return job;
+}
+
 /** Splits cue text into words and interpolates proportional word timestamps across [start, end]. */
 export function syncWordsTiming(text: string, start: number, end: number): SubtitleWord[] {
   const tokens = text.trim().split(/\s+/).filter(Boolean);
@@ -851,6 +875,8 @@ export function drawCaptionCue(
   activeWordIdx: number,
 ) {
   if (!style.enabled || !cue.text.trim()) return;
+  // Starts fetching the fonts the first time (the live preview redraws once they arrive).
+  void ensureCaptionFonts(style.font);
   ctx.save();
   const B = captionBounds(ctx, W, H, cue, style, activeWordIdx);
   const { px, font, weight, layout } = B;

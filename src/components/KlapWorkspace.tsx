@@ -476,8 +476,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           : undefined;
 
         setGenStep(
-          config.sourceLanguage === "tamil"
-            ? "Understanding Tamil voice & generating captions…"
+          config.sourceLanguage === "tamil" || config.sourceLanguage === "tanglish"
+            ? `Understanding Tamil voice & writing ${config.sourceLanguage === "tanglish" ? "Tanglish" : "Tamil"} captions…`
             : "Detecting language & understanding voice…",
         );
 

@@ -15,7 +15,8 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
-import { AI_LANGUAGES, WhisperModelId } from "@/lib/ai-transcribe";
+import { AI_LANGUAGES, WhisperModelId, finishCaptionCues } from "@/lib/ai-transcribe";
+import { hasTamil } from "@/lib/indic-text";
 import { appAlert } from "@/components/CustomDialog";
 import {
   CAPTION_FONTS,
@@ -701,6 +702,17 @@ export function CaptionsPanel({
               </>
             )}
           </div>
+
+          {cues.some((c) => hasTamil(c.text)) && (
+            <button
+              type="button"
+              onClick={() => onUpdateCues(finishCaptionCues(cues, "tanglish"), "tanglish")}
+              className="btn btn-secondary h-8 w-full px-2.5 text-xs"
+              title="Writes every Tamil word in English letters (Tanglish), keeping the timing"
+            >
+              தமிழ் → Tanglish (English letters)
+            </button>
+          )}
 
           {cues.length === 0 ? (
             <div className="p-4 rounded-xl border border-dashed border-[color:var(--border-strong)] text-center space-y-2">

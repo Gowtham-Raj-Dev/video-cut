@@ -327,7 +327,9 @@ export function CreateShortsModal({
     const sampleLine =
       sourceLanguage === "tamil"
         ? "வணக்கம் தமிழ் ஷார்ட்ஸ்"
-        : sourceLanguage === "hindi"
+        : sourceLanguage === "tanglish"
+          ? "Vanakkam nanbargale"
+          : sourceLanguage === "hindi"
           ? "नमस्ते वायरल शॉर्ट्स"
           : sourceLanguage === "telugu"
             ? "హలో తెలుగు షార్ట్స్"

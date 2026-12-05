@@ -10,6 +10,7 @@ import {
   collectCaptionSpans,
   defaultCaptionStyle,
   drawCaptionCue,
+  ensureCaptionFonts,
   getActiveWordIndex,
   syncWordsTiming,
 } from "@/lib/subtitles";
@@ -728,6 +729,8 @@ export async function exportEdit(o: ExportOptions): Promise<ExportResult> {
     const captionSpans = collectCaptionSpans(projectedCues, clipTotal, e.captionStyle);
     if (captionSpans.length > 0) {
       status(`Rendering ${captionSpans.length} animated caption frames…`);
+      // Tamil / Indic letters only draw once their font file is loaded: wait for it before the first frame.
+      await ensureCaptionFonts(e.captionStyle.font);
       const capCanvas = document.createElement("canvas");
       capCanvas.width = W;
       capCanvas.height = H;

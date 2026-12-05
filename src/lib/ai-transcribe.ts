@@ -1,4 +1,5 @@
 import { getFFmpegInstance } from "@/lib/ffmpeg-processor";
+import { cleanCaptionText, hasTamil, indicToTamil, toTanglish } from "@/lib/indic-text";
 import { SubtitleCue, SubtitleWord, newCueId, rechunkCues, syncWordsTiming } from "@/lib/subtitles";
 
 export type WhisperModelId =
@@ -46,6 +47,7 @@ export interface TranscribeOutput {
 export const AI_LANGUAGES = [
   { id: "auto", label: "Auto", nativeLabel: "Auto", shortLabel: "Auto", whisper: "auto", iso: "" },
   { id: "tamil", label: "Tamil (தமிழ்)", nativeLabel: "தமிழ்", shortLabel: "Tamil", whisper: "tamil", iso: "ta" },
+  { id: "tanglish", label: "Tanglish (Tamil in English letters)", nativeLabel: "Tanglish", shortLabel: "Tanglish", whisper: "tamil", iso: "ta" },
   { id: "english", label: "English", nativeLabel: "English", shortLabel: "English", whisper: "english", iso: "en" },
   { id: "hindi", label: "Hindi (हिन्दी)", nativeLabel: "हिन्दी", shortLabel: "Hindi", whisper: "hindi", iso: "hi" },
   { id: "kannada", label: "Kannada (ಕನ್ನಡ)", nativeLabel: "ಕನ್ನಡ", shortLabel: "Kannada", whisper: "kannada", iso: "kn" },
@@ -72,33 +74,32 @@ export const LANGUAGE_SCRIPT_PROMPTS: Record<string, string> = {
   english: "Hello, this is clear English speech.",
 };
 
-const WHISPER_HALLUCINATIONS = [
-  "thanks for watching",
-  "thank you for watching",
-  "subscribe",
-  "amara.org",
-  "subtitles by",
-  "mbc",
-  "captioned by",
-  "நரேந்திரமோடி",
-  "நரேந்திர மோடி",
-  "குடியுரிமை திருத்த",
-  "இதுதொடர்பாக பிரதமர்",
-  "வாழ்த்துச் செய்தியில்",
-];
+/** Lines Whisper invents over music or silence. Dropped only when the line is just that phrase, so a real
+ *  "channel-a subscribe pannunga" stays. */
+const WHISPER_HALLUCINATIONS = ["thanks for watching", "thank you for watching", "subscribe", "amara.org", "subtitles by", "mbc", "captioned by"];
+/** Tamil news lines the model makes up during music: dropped wherever they appear. */
+const TAMIL_NEWS_HALLUCINATIONS = ["நரேந்திரமோடி", "இதுதொடர்பாக பிரதமர்", "வாழ்த்துச் செய்தியில்", "குடியுரிமை திருத்த"];
+
+export function isHallucinatedLine(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (TAMIL_NEWS_HALLUCINATIONS.some((h) => lower.includes(h))) return true;
+  const bare = lower.replace(/[^\p{L}\p{N}.]+/gu, " ").trim();
+  return WHISPER_HALLUCINATIONS.some((h) => bare.includes(h) && bare.length <= h.length + 6);
+}
+
+/** "tanglish" is Tamil speech: it is heard as Tamil, then written in English letters. */
+export const spokenLanguageOf = (language: string) => (language === "tanglish" ? "tamil" : language);
 
 /**
  * Enforces strict single-language script purity when a specific language is selected.
- * Prevents Whisper from drifting into Malayalam/Hindi/Arabic hallucinations during Tamil speech.
+ * Tamil speech written in Malayalam / Telugu / Hindi letters is moved back to Tamil letters, not dropped.
  */
-export function filterChunkByLanguage(raw: string, language: string): string {
-  const text = raw.replace(/\s+/g, " ").trim();
+export function filterChunkByLanguage(raw: string, languageIn: string): string {
+  const language = spokenLanguageOf(languageIn);
+  let text = cleanCaptionText(raw);
   if (!text || !language || language === "auto") return text;
-
-  const lower = text.toLowerCase();
-  if (WHISPER_HALLUCINATIONS.some((h) => lower === h || lower.includes(h))) {
-    return "";
-  }
+  if (isHallucinatedLine(text)) return "";
+  if (language === "tamil") text = indicToTamil(text);
 
   const scriptRanges: Record<string, RegExp> = {
     tamil: /[\u0B80-\u0BFF]/,
@@ -137,7 +138,8 @@ export function getLanguageLabel(id?: string): string {
   return found ? found.label : id;
 }
 
-export function pickDefaultWhisperModel(language: string): WhisperModelId {
+export function pickDefaultWhisperModel(languageIn: string): WhisperModelId {
+  const language = spokenLanguageOf(languageIn);
   if (language === "english") return "Xenova/whisper-tiny.en";
   // Whisper Large-v3 Turbo: 4-layer fast decoder + full Large-v3 Tamil song/speech accuracy without news-dataset hallucinations
   if (language === "tamil") return "onnx-community/whisper-large-v3-turbo";
@@ -631,7 +633,9 @@ async function transcribeGeminiAudio(
   const actionNote =
     task === "translate"
       ? "Translate all spoken dialogue and sung song lyrics accurately into concise natural English."
-      : `Transcribe ALL spoken words and sung song lyrics accurately in ${targetLabel}. For Tamil (speech or film songs), write crisp natural Tamil Unicode script (தமிழ்) matching exact sung/spoken syllables cleanly — preserve English loanwords naturally if clearly sung/spoken.`;
+      : language === "tanglish"
+        ? "The speech is Tamil. Transcribe ALL spoken words and sung lyrics in TANGLISH: Tamil words written in plain English letters the way people type them on WhatsApp (e.g. \"naan unna paakka varen\", \"enna panra\", \"romba nalla irukku\"). Never use Tamil script. Keep English words as normal English spelling."
+        : `Transcribe ALL spoken words and sung song lyrics accurately in ${targetLabel}. For Tamil (speech or film songs), write crisp natural Tamil Unicode script (தமிழ்) matching exact sung/spoken syllables cleanly — preserve English loanwords naturally if clearly sung/spoken.`;
 
   const key = apiKey.trim();
   const perSliceCues: SubtitleCue[][] = Array(slices.length).fill([]);
@@ -799,6 +803,7 @@ async function transcribeCloudApi(
 
   const form = new FormData();
   form.append("file", new File([wavBlob], "audio.wav", { type: "audio/wav" }));
+  language = spokenLanguageOf(language);
   const isIndic = ["tamil", "hindi", "kannada", "telugu", "malayalam", "marathi", "bengali"].includes(language);
   form.append("model", provider === "groq" ? (isIndic ? "whisper-large-v3" : "whisper-large-v3-turbo") : "whisper-1");
   form.append("response_format", "verbose_json");
@@ -849,8 +854,39 @@ async function transcribeCloudApi(
   return { cues: chunksToCues(undefined, String(data.text ?? ""), durationSec, maxWords, baseOffsetSec), detectedLanguage };
 }
 
+/**
+ * Final pass over every cue: broken bytes and stray marks out, Tamil-from-other-letters fixed, and for
+ * Tanglish every Tamil word written in English letters. Cues left empty are dropped.
+ */
+export function finishCaptionCues(cues: SubtitleCue[], language: string): SubtitleCue[] {
+  const tanglish = language === "tanglish";
+  const tamil = spokenLanguageOf(language) === "tamil";
+  const fix = (s: string) => {
+    let t = cleanCaptionText(s);
+    if (tamil) t = indicToTamil(t);
+    if (tanglish && hasTamil(t)) t = toTanglish(t);
+    return t;
+  };
+  const out: SubtitleCue[] = [];
+  for (const cue of cues) {
+    const words = (cue.words ?? []).map((w) => ({ ...w, word: fix(w.word) })).filter((w) => w.word);
+    const text = words.length ? words.map((w) => w.word).join(" ") : fix(cue.text);
+    if (!text) continue;
+    out.push({ ...cue, text, words: words.length ? words : syncWordsTiming(text, cue.start, cue.end) });
+  }
+  return out;
+}
+
 /** Main entry point: extracts audio and runs either streaming Local AI Whisper or Groq/OpenAI Whisper. */
 export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<TranscribeOutput> {
+  const res = await autoTranscribeRaw({
+    ...opts,
+    onPartial: opts.onPartial ? (cues) => opts.onPartial!(finishCaptionCues(cues, opts.language)) : undefined,
+  });
+  return { ...res, cues: finishCaptionCues(res.cues, opts.language) };
+}
+
+async function autoTranscribeRaw(opts: TranscribeOptions): Promise<TranscribeOutput> {
   const maxWords = opts.maxWordsPerLine ?? 3;
   const baseOffset = opts.startSec ?? 0;
   let highWaterPct = 0;
@@ -909,7 +945,7 @@ export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<Tran
   const res = await runWorkerTranscribe(
     audio,
     modelId,
-    opts.language,
+    spokenLanguageOf(opts.language),
     opts.task ?? "transcribe",
     baseOffset,
     maxWords,
