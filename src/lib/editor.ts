@@ -45,6 +45,16 @@ export interface Seg {
     panX: number;
     panY: number;
   };
+  /** Optional per-Short pro polish overrides (speed, look, brightness/contrast/saturation, fade, volume). */
+  polish?: {
+    speed?: number;
+    look?: Look;
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    fade?: boolean;
+    volume?: number;
+  };
 }
 
 export interface TextLayer {

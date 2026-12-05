@@ -308,6 +308,7 @@ export async function extractMonoAudio16k(
   onStatus?: (s: string) => void,
   startSec?: number,
   endSec?: number,
+  skipCenterFilter = false,
 ): Promise<Float32Array> {
   const ext = (file.name.split(".").pop() || "mp4").toLowerCase();
   // AudioContext decodes track 0 natively in ~1s (vs 15-40s copying & decoding in FFmpeg WASM)
@@ -335,9 +336,9 @@ export async function extractMonoAudio16k(
           return new Float32Array(rawChan);
         }
 
-        // Attenuate stereo-panned background music/reverb (songs & movie BGM) while keeping center vocals crisp
+        // Attenuate stereo-panned background music/reverb for local Whisper while keeping natural audio for cloud AI
         let resampleSourceBuffer: AudioBuffer = decoded;
-        if (decoded.numberOfChannels >= 2) {
+        if (!skipCenterFilter && decoded.numberOfChannels >= 2) {
           try {
             const sr = decoded.sampleRate;
             const i0 = Math.max(0, Math.floor(clipStart * sr));
@@ -380,14 +381,14 @@ export async function extractMonoAudio16k(
 
         const hp = offline.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 85;
+        hp.frequency.value = skipCenterFilter ? 40 : 85;
         hp.Q.value = 0.7;
 
         const presence = offline.createBiquadFilter();
         presence.type = "peaking";
         presence.frequency.value = 2200;
         presence.Q.value = 0.7;
-        presence.gain.value = 3.0;
+        presence.gain.value = skipCenterFilter ? 0.5 : 3.0;
 
         const lp = offline.createBiquadFilter();
         lp.type = "lowpass";
@@ -599,10 +600,14 @@ async function transcribeGeminiAudio(
   onProgress?: (p: number) => void,
 ): Promise<{ cues: SubtitleCue[]; detectedLanguage?: string }> {
   const sampleRate = 16000;
-  // Keep <= 210s (~6.7MB WAV -> ~9MB base64) per request so inlineData always stays safely inside 20MB limit
-  const chunkSamples = 210 * sampleRate;
+  // 55s slices give Gemini razor-accurate word/line timestamps (~1.7MB WAV each) and fast parallel execution
+  const chunkSamples = 55 * sampleRate;
   const slices: Array<{ startSample: number; endSample: number }> = [];
   for (let s = 0; s < audio.length; s += chunkSamples) {
+    if (audio.length - s < sampleRate * 1.5 && slices.length > 0) {
+      slices[slices.length - 1].endSample = audio.length;
+      break;
+    }
     slices.push({ startSample: s, endSample: Math.min(audio.length, s + chunkSamples) });
   }
 
@@ -612,50 +617,37 @@ async function transcribeGeminiAudio(
       : "the primary spoken/sung language";
   const actionNote =
     task === "translate"
-      ? "Translate the spoken/sung words accurately into concise natural English."
-      : `Transcribe verbatim in ${targetLabel}. If Tamil, output clean properly-spelled Tamil Unicode script without broken vowel signs.`;
+      ? "Translate all spoken dialogue and sung song lyrics accurately into concise natural English."
+      : `Transcribe ALL spoken words and sung song lyrics accurately in ${targetLabel}. For Tamil (speech or film songs), write crisp natural Tamil Unicode script (தமிழ்) matching exact sung/spoken syllables cleanly — preserve English loanwords naturally if clearly sung/spoken.`;
 
   const key = apiKey.trim();
-  const allCues: SubtitleCue[] = [];
-  let detectedLanguage: string | undefined;
+  const perSliceCues: SubtitleCue[][] = Array(slices.length).fill([]);
+  const perSliceLang: (string | undefined)[] = Array(slices.length).fill(undefined);
+  let completed = 0;
 
-  for (let i = 0; i < slices.length; i++) {
+  onStatus?.(`Gemini AI listening to song & speech (${slices.length} clip${slices.length === 1 ? "" : "s"})…`);
+
+  const runSlice = async (i: number) => {
     const { startSample, endSample } = slices[i];
     const slice = audio.subarray(startSample, endSample);
     const chunkStartSec = startSample / sampleRate;
     const chunkDur = slice.length / sampleRate;
 
-    onProgress?.(Math.round((i / slices.length) * 85));
-    onStatus?.(
-      slices.length > 1
-        ? `Gemini AI listening to vocals & song lyrics (part ${i + 1}/${slices.length})…`
-        : "Gemini AI listening to voice & song lyrics…",
-    );
-
     const wavBlob = encodeWavBlob(slice, sampleRate);
     const b64 = await blobToBase64(wavBlob);
 
     const prompt = [
-      `Listen carefully to this ${chunkDur.toFixed(1)}s audio clip (it may contain singing with background music/instruments OR spoken dialogue).`,
+      `Listen carefully to this ${chunkDur.toFixed(1)}s audio clip (it may be a film song with melody/music, fast Tamil speech, or dialogue).`,
       actionNote,
-      "Understand singing melodies cleanly and write exact lyric/speech phrases with precise timestamps (startSec, endSec in seconds from 0 to " +
-        chunkDur.toFixed(1) +
-        ").",
-      "IMPORTANT: During purely instrumental music/BGM sections with no singing or speaking, do NOT invent or guess words — leave those gaps silent.",
-      "Break each line cleanly into short natural phrases (1.5s to 5s each) tightly synced to when each phrase starts and finishes being sung/spoken.",
+      `Provide exact timestamped phrases (startSec, endSec as decimal seconds from 0.0 to ${chunkDur.toFixed(1)}) synced tightly to the voice/vocals.`,
+      "Break singing lines cleanly at musical bars/breaths into readable 1.5s–4.5s phrases.",
+      "Do NOT hallucinate words during purely instrumental sections — leave instrument-only gaps empty.",
     ].join(" ");
 
-    const body = JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inlineData: { mimeType: "audio/wav", data: b64 } },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
+    const makeBody = (withThinkingBudget: boolean) => {
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.05,
+        maxOutputTokens: 4096,
         responseMimeType: "application/json",
         responseSchema: {
           type: "OBJECT",
@@ -676,19 +668,36 @@ async function transcribeGeminiAudio(
           },
           required: ["segments"],
         },
-      },
-    });
+      };
+      if (withThinkingBudget) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+      return JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType: "audio/wav", data: b64 } },
+            ],
+          },
+        ],
+        generationConfig,
+      });
+    };
 
-    const callModel = async (modelName: string) =>
+    const callModel = async (modelName: string, bodyStr: string) =>
       fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(key)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body,
+        body: bodyStr,
       });
 
-    let res = await callModel("gemini-2.5-flash");
-    if (res.status === 404) {
-      res = await callModel("gemini-2.0-flash");
+    let res = await callModel("gemini-2.5-flash", makeBody(true));
+    if (res.status === 400) {
+      res = await callModel("gemini-2.5-flash", makeBody(false));
+    }
+    if (res.status === 404 || res.status === 429) {
+      res = await callModel("gemini-2.0-flash", makeBody(false));
     }
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
@@ -712,11 +721,12 @@ async function transcribeGeminiAudio(
       } catch {}
     }
 
-    if (!detectedLanguage && typeof parsed.detectedLanguage === "string" && parsed.detectedLanguage.trim()) {
-      detectedLanguage = parsed.detectedLanguage.trim().toLowerCase();
+    if (typeof parsed.detectedLanguage === "string" && parsed.detectedLanguage.trim()) {
+      perSliceLang[i] = parsed.detectedLanguage.trim().toLowerCase();
     }
 
     const segs = Array.isArray(parsed.segments) ? parsed.segments : [];
+    const localCues: SubtitleCue[] = [];
     for (const s of segs) {
       const cleaned = filterChunkByLanguage(String(s.text ?? ""), language)
         .normalize("NFC")
@@ -727,7 +737,7 @@ async function transcribeGeminiAudio(
       const t1Local = Math.min(chunkDur, Math.max(t0Local + 0.25, Number(s.endSec ?? t0Local + 1.5) || t0Local + 1.5));
       const start = baseOffsetSec + chunkStartSec + t0Local;
       const end = baseOffsetSec + chunkStartSec + t1Local;
-      allCues.push({
+      localCues.push({
         id: newCueId(),
         start,
         end,
@@ -735,9 +745,22 @@ async function transcribeGeminiAudio(
         words: syncWordsTiming(cleaned, start, end),
       });
     }
-    onProgress?.(Math.round(((i + 1) / slices.length) * 100));
+    perSliceCues[i] = localCues;
+
+    completed++;
+    const pct = Math.round((completed / slices.length) * 100);
+    onProgress?.(pct);
+    onStatus?.(`Gemini AI transcribed ${completed} / ${slices.length} segment${slices.length === 1 ? "" : "s"}…`);
+  };
+
+  // Run up to 3 chunks concurrently so a 5-min Tamil song completes in ~4-7 seconds
+  const concurrency = 3;
+  for (let idx = 0; idx < slices.length; idx += concurrency) {
+    await Promise.all(slices.slice(idx, idx + concurrency).map((_, j) => runSlice(idx + j)));
   }
 
+  const allCues = perSliceCues.flat().sort((a, b) => a.start - b.start);
+  const detectedLanguage = perSliceLang.find(Boolean);
   return { cues: rechunkCues(allCues, maxWords), detectedLanguage };
 }
 
@@ -814,7 +837,14 @@ export async function autoTranscribeVideo(opts: TranscribeOptions): Promise<Tran
   const baseOffset = opts.startSec ?? 0;
   const audio =
     opts.audioSamples ??
-    (await extractMonoAudio16k(opts.file, opts.audioTrack, opts.onStatus, opts.startSec, opts.endSec));
+    (await extractMonoAudio16k(
+      opts.file,
+      opts.audioTrack,
+      opts.onStatus,
+      opts.startSec,
+      opts.endSec,
+      opts.provider === "gemini",
+    ));
   if (!audio.length) throw new Error("No audio stream found in this video.");
 
   const durationSec = audio.length / 16000;

@@ -60,6 +60,7 @@ export function ShortPreviewPlayer({
 
   const buildPreviewEdit = useCallback((): EditState => {
     const base = defaultEdit(seg.end);
+    const p = seg.polish;
     return {
       ...base,
       segs: [seg],
@@ -70,6 +71,14 @@ export function ShortPreviewPlayer({
       zoom: frame.zoom,
       panX: frame.panX,
       panY: frame.panY,
+      speed: p?.speed ?? 1,
+      look: p?.look ?? "none",
+      brightness: p?.brightness ?? 100,
+      contrast: p?.contrast ?? 100,
+      saturation: p?.saturation ?? 100,
+      fadeIn: p?.fade ? 0.35 : 0,
+      fadeOut: p?.fade ? 0.35 : 0,
+      volume: p?.volume ?? 100,
       subtitles: cues,
       captionStyle,
       texts:
@@ -145,12 +154,15 @@ export function ShortPreviewPlayer({
     if (v.currentTime < seg.start || v.currentTime >= seg.end - 0.08) {
       v.currentTime = seg.start;
     }
+    const rate = seg.polish?.speed ?? 1;
+    v.playbackRate = rate;
     v.muted = muted || !!langAudioUrl;
     v.play()
       .then(() => {
         setPlaying(true);
         if (langRef.current && langRef.current.src) {
           langRef.current.currentTime = v.currentTime;
+          langRef.current.playbackRate = rate;
           langRef.current.muted = muted;
           langRef.current.play().catch(() => {});
         }

@@ -40,7 +40,7 @@ import {
   getLanguageLabel,
 } from "@/lib/ai-transcribe";
 import { AudioTrackInfo, parseMediaMetadata } from "@/lib/audio-detector";
-import { EditState, Fit, Seg, defaultEdit, exportEdit, sortedSegs } from "@/lib/editor";
+import { EditState, Fit, Look, Seg, defaultEdit, exportEdit, sortedSegs } from "@/lib/editor";
 import { EmbedClip, UTUBEFLOW_TAB, UTUBEFLOW_URL, isAllowedParent, isEmbedRequested } from "@/lib/embed";
 import { extractAudioPreview } from "@/lib/ffmpeg-processor";
 import { formatBytes, formatTime } from "@/lib/formatters";
@@ -52,7 +52,17 @@ import {
   listProjects,
   saveProject,
 } from "@/lib/project-store";
-import { CaptionStyle, SubtitleCue, exportSrt, newCueId, rechunkCues, syncWordsTiming } from "@/lib/subtitles";
+import {
+  CAPTION_FONTS,
+  CAPTION_PRESETS,
+  CaptionFontId,
+  CaptionStyle,
+  SubtitleCue,
+  exportSrt,
+  newCueId,
+  rechunkCues,
+  syncWordsTiming,
+} from "@/lib/subtitles";
 import { KLAP_AFFILIATE_URL } from "@/lib/site";
 
 const SHOW_LOCAL_SAMPLE = process.env.NODE_ENV !== "production";
@@ -186,6 +196,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [lyricsDraft, setLyricsDraft] = useState("");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [frameEditorSegId, setFrameEditorSegId] = useState<string | null>(null);
+  const [proToolsSegId, setProToolsSegId] = useState<string | null>(null);
   const [autoFocusingId, setAutoFocusingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -397,7 +408,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       const rangeSpan = Math.max(1, rangeEnd - rangeStart);
       const isTrimmedRange = rangeStart > 0.5 || rangeEnd < meta.duration - 0.5;
 
-      // 1. Extract mono 16kHz audio ONLY for [rangeStart, rangeEnd]
+      // 1. Extract mono 16kHz audio ONLY for [rangeStart, rangeEnd] (natural stereo mix for Gemini songs, center vocal isolation for Whisper)
       try {
         audioSamples = await extractMonoAudio16k(
           file,
@@ -405,6 +416,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           (s) => setGenStep(s),
           isTrimmedRange ? rangeStart : undefined,
           isTrimmedRange ? rangeEnd : undefined,
+          config.provider === "gemini",
         );
       } catch (audioErr: any) {
         console.warn("Audio extraction fallback:", audioErr);
@@ -412,7 +424,15 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       if (genCancelled.current) throw new Error("Cancelled");
       setGenProgress(15);
 
-      // 2. Voice transcription ONLY on [rangeStart, rangeEnd] (skip if pure Reframe or Captions=Off in continuous mode)
+      // Guard against browser <video> metadata reporting a shortened/0 duration (e.g., 3s preview) on full videos
+      const actualDuration =
+        !isTrimmedRange && audioSamples && audioSamples.length > 16000
+          ? Math.max(meta.duration, audioSamples.length / 16000)
+          : meta.duration;
+      const resolvedEnd = isTrimmedRange ? rangeEnd : actualDuration;
+      const resolvedSpan = Math.max(1, resolvedEnd - rangeStart);
+
+      // 2. Voice transcription ONLY on [rangeStart, resolvedEnd] (skip if pure Reframe or Captions=Off in continuous mode)
       const needsVoiceAi =
         config.mode === "captions" ||
         (config.mode === "shorts" && (config.captionsEnabled || config.moments === "best"));
@@ -422,13 +442,13 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           config.mode === "shorts" &&
           config.moments === "best" &&
           config.provider === "local" &&
-          rangeSpan > 110;
+          resolvedSpan > 110;
 
         const targetLen = config.shortsLength === "auto" ? 38 : config.shortsLength;
         const targetCount = config.clipCount === "auto" ? 10 : config.clipCount;
-        const maxWin = Math.min(18, Math.max(4, Math.min(targetCount + 2, Math.ceil(rangeSpan / 55))));
+        const maxWin = Math.min(18, Math.max(4, Math.min(targetCount + 2, Math.ceil(resolvedSpan / 55))));
         const windows = wantWindows
-          ? detectSpeechWindows(audioSamples, rangeSpan, maxWin, targetLen)
+          ? detectSpeechWindows(audioSamples, resolvedSpan, maxWin, targetLen)
           : undefined;
 
         setGenStep(
@@ -447,7 +467,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             apiKey: config.apiKey,
             maxWordsPerLine: config.captionStyle.maxWordsPerLine,
             startSec: isTrimmedRange ? rangeStart : undefined,
-            endSec: isTrimmedRange ? rangeEnd : undefined,
+            endSec: isTrimmedRange ? resolvedEnd : undefined,
             audioSamples,
             windows,
             onStatus: (s) => setGenStep(s),
@@ -467,7 +487,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       if (genCancelled.current) throw new Error("Cancelled");
       setGenProgress(84);
 
-      // 3. Cut shorts inside [rangeStart, rangeEnd] or keep whole selected range with complete metadata
+      // 3. Cut shorts inside [rangeStart, resolvedEnd] or keep whole selected range with complete metadata
       let segs: Seg[];
       const effectiveLang = detectedLanguage || config.sourceLanguage;
       if (config.mode === "shorts") {
@@ -476,22 +496,22 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             ? "Cutting selected range into 0s-missed Shorts…"
             : "Scoring viral hooks & filling titles, descriptions & tags…",
         );
-        const clips = findViralClips(meta.duration, cues, audioSamples, {
+        const clips = findViralClips(actualDuration, cues, audioSamples, {
           mode: config.moments,
           clipCount: config.clipCount,
           targetLen: config.shortsLength,
           rangeStart,
-          rangeEnd,
+          rangeEnd: resolvedEnd,
           language: effectiveLang,
           sourceTitle: niceName(file.name),
         });
         segs = viralClipsToSegs(clips);
       } else {
-        const singleClips = findViralClips(meta.duration, cues, audioSamples, {
+        const singleClips = findViralClips(actualDuration, cues, audioSamples, {
           mode: "continuous",
           clipCount: 1,
           rangeStart,
-          rangeEnd,
+          rangeEnd: resolvedEnd,
           language: effectiveLang,
           sourceTitle: niceName(file.name),
         });
@@ -500,7 +520,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           {
             id: `full_${Date.now().toString(36)}`,
             start: rangeStart,
-            end: rangeEnd,
+            end: resolvedEnd,
             title: first?.title || niceName(file.name),
             description:
               first?.description ||
@@ -569,7 +589,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
         fileType: file.type || "video/mp4",
         fileSize: file.size,
         createdAt: Date.now(),
-        duration: meta.duration,
+        duration: actualDuration,
         width: meta.width,
         height: meta.height,
         thumbnailDataUrl: meta.thumbnailUrl,
@@ -644,7 +664,9 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
   const buildEditForSegs = (project: SavedVideoProject, segs: Seg[]): EditState => {
     const base = defaultEdit(project.duration);
-    const frame = resolveSegFrame(project, segs.length === 1 ? segs[0] : undefined);
+    const singleSeg = segs.length === 1 ? segs[0] : undefined;
+    const frame = resolveSegFrame(project, singleSeg);
+    const p = singleSeg?.polish;
     return {
       ...base,
       segs,
@@ -655,6 +677,14 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       zoom: frame.zoom,
       panX: frame.panX,
       panY: frame.panY,
+      speed: p?.speed ?? 1,
+      look: p?.look ?? "none",
+      brightness: p?.brightness ?? 100,
+      contrast: p?.contrast ?? 100,
+      saturation: p?.saturation ?? 100,
+      fadeIn: p?.fade ? 0.35 : 0,
+      fadeOut: p?.fade ? 0.35 : 0,
+      volume: p?.volume ?? 100,
       subtitles: project.cues,
       captionStyle: {
         ...project.config.captionStyle,
@@ -662,6 +692,124 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       },
       audioTrack: project.config.audioTrack,
     };
+  };
+
+  const updateSegRange = async (segId: string, start: number, end: number) => {
+    if (!activeProject) return;
+    const clampedStart = Math.max(0, Math.min(activeProject.duration - 2, start));
+    const clampedEnd = Math.min(activeProject.duration, Math.max(clampedStart + 2, end));
+    const nextSegs = activeProject.segs.map((s) =>
+      s.id === segId ? { ...s, start: clampedStart, end: clampedEnd } : s,
+    );
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    setClipExports((prev) => {
+      const copy = { ...prev };
+      delete copy[segId];
+      return copy;
+    });
+    await saveProject(nextProj);
+  };
+
+  const updateSegPolish = async (segId: string, patch: Partial<NonNullable<Seg["polish"]>>) => {
+    if (!activeProject) return;
+    const nextSegs = activeProject.segs.map((s) =>
+      s.id === segId ? { ...s, polish: { ...s.polish, ...patch } } : s,
+    );
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    setClipExports((prev) => {
+      const copy = { ...prev };
+      delete copy[segId];
+      return copy;
+    });
+    await saveProject(nextProj);
+  };
+
+  const splitSegInTwo = async (seg: Seg) => {
+    if (!activeProject || seg.end - seg.start < 6) return;
+    const mid = Math.round(((seg.start + seg.end) / 2) * 10) / 10;
+    const idx = activeProject.segs.findIndex((s) => s.id === seg.id);
+    if (idx < 0) return;
+    const first: Seg = { ...seg, end: mid, title: `${seg.title || "Short"} (Part A)` };
+    const second: Seg = {
+      ...seg,
+      id: `cut_${Date.now().toString(36)}`,
+      start: mid,
+      title: `${seg.title || "Short"} (Part B)`,
+    };
+    const nextSegs = [...activeProject.segs];
+    nextSegs.splice(idx, 1, first, second);
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    setClipExports({});
+    await saveProject(nextProj);
+  };
+
+  const duplicateSeg = async (seg: Seg) => {
+    if (!activeProject) return;
+    const idx = activeProject.segs.findIndex((s) => s.id === seg.id);
+    const copy: Seg = {
+      ...seg,
+      id: `dup_${Date.now().toString(36)}`,
+      title: `${seg.title || "Short"} (Copy)`,
+    };
+    const nextSegs = [...activeProject.segs];
+    nextSegs.splice(idx + 1, 0, copy);
+    const nextProj = { ...activeProject, segs: nextSegs };
+    setActiveProject(nextProj);
+    await saveProject(nextProj);
+  };
+
+  const addCustomShortSeg = async () => {
+    if (!activeProject) return;
+    const dur = Math.max(4, activeProject.duration);
+    const lastEnd = activeProject.segs.length ? Math.max(...activeProject.segs.map((s) => s.end)) : 0;
+    const start = lastEnd < dur - 5 ? lastEnd : 0;
+    const end = Math.min(dur, start + 30);
+    const rank = activeProject.segs.length + 1;
+    const newSeg: Seg = {
+      id: `cut_${Date.now().toString(36)}`,
+      start,
+      end: Math.max(start + 2, end),
+      title: `${activeProject.name} — Custom Short #${rank}`,
+      description: `${activeProject.name} (${formatTime(start)} – ${formatTime(end)})\n\n#Shorts #VideoCut`,
+      viralScore: 86,
+      viralReason: "Custom cut added in Studio",
+      hashtags: ["#Shorts", "#Reels", "#Viral"],
+      tags: ["Shorts", "Reels", "VideoCut"],
+    };
+    const nextProj = { ...activeProject, segs: [...activeProject.segs, newSeg] };
+    setActiveProject(nextProj);
+    setProToolsSegId(newSeg.id);
+    await saveProject(nextProj);
+  };
+
+  const nudgeSegCues = async (seg: Seg, deltaSec: number) => {
+    if (!activeProject) return;
+    const nextCues = activeProject.cues.map((c) => {
+      if (c.end <= seg.start + 0.05 || c.start >= seg.end - 0.05) return c;
+      const start = Math.max(0, c.start + deltaSec);
+      const end = Math.max(start + 0.15, c.end + deltaSec);
+      return {
+        ...c,
+        start,
+        end,
+        words: c.words.map((w) => ({
+          ...w,
+          start: Math.max(0, w.start + deltaSec),
+          end: Math.max(0.05, w.end + deltaSec),
+        })),
+      };
+    });
+    const nextProj = { ...activeProject, cues: nextCues };
+    setActiveProject(nextProj);
+    setClipExports((prev) => {
+      const copy = { ...prev };
+      delete copy[seg.id];
+      return copy;
+    });
+    await saveProject(nextProj);
   };
 
   const updateSegFrame = async (
@@ -1175,6 +1323,16 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
               <a href="/" className="hover:text-[#0f172a] transition-colors">
                 Home
               </a>
+              {!embedded && (
+                <a
+                  href={KLAP_AFFILIATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f8fafc] border border-[#e5e7eb] text-[#0f172a] font-semibold text-[12px] hover:bg-[#f1f5f9] transition-colors"
+                >
+                  Klap Cloud AI <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
             </nav>
 
             <div className="flex items-center gap-2">
@@ -1441,11 +1599,20 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={addCustomShortSeg}
+                className="h-9 px-3 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add cut
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setModalOpen(true)}
                 className="h-9 px-3.5 rounded-xl bg-[#f3f4f6] hover:bg-[#e5e7eb] text-[#0f172a] text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Create shorts
+                Re-generate
               </button>
 
               <button
@@ -1661,7 +1828,10 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
                                 <button
                                   type="button"
-                                  onClick={() => setFrameEditorSegId((cur) => (cur === seg.id ? null : seg.id))}
+                                  onClick={() => {
+                                    setProToolsSegId(null);
+                                    setFrameEditorSegId((cur) => (cur === seg.id ? null : seg.id));
+                                  }}
                                   title="Adjust frame zoom, pan, blur, or bar color"
                                   className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
                                     frameOpen
@@ -1670,6 +1840,22 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                                   }`}
                                 >
                                   <SlidersHorizontal className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFrameEditorSegId(null);
+                                    setProToolsSegId((cur) => (cur === seg.id ? null : seg.id));
+                                  }}
+                                  title="Trim cut times, speed, color look & fade right here"
+                                  className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                                    proToolsSegId === seg.id
+                                      ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                      : "bg-white text-[#0f172a] border-[#e5e7eb] hover:bg-[#f8fafc]"
+                                  }`}
+                                >
+                                  <Scissors className="w-3 h-3" />
+                                  Trim/Pro
                                 </button>
                               </div>
 
@@ -1807,9 +1993,150 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                               </div>
                             )}
 
-                            {/* Live Caption Size (S / M / L + Slider + Auto-Wrap) */}
+                            {/* Pro Inline Cut Trim + Speed + Video Polish (No Editor Needed) */}
+                            {proToolsSegId === seg.id && (
+                              <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-2.5 space-y-2.5 text-[11px]">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-bold text-[#0f172a]">Cut Trim ({formatTime(clipDur)})</span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={clipDur < 6}
+                                      onClick={() => splitSegInTwo(seg)}
+                                      className="px-2 py-0.5 rounded-md border border-[#e5e7eb] bg-white hover:bg-[#f1f5f9] text-[#0f172a] font-semibold text-[10px] disabled:opacity-40"
+                                    >
+                                      Split in 2
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => duplicateSeg(seg)}
+                                      className="px-2 py-0.5 rounded-md border border-[#e5e7eb] bg-white hover:bg-[#f1f5f9] text-[#0f172a] font-semibold text-[10px]"
+                                    >
+                                      Duplicate
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between text-[#475569]">
+                                    <span>Start: <strong className="font-mono text-[#0f172a]">{formatTime(seg.start)}</strong></span>
+                                    <div className="flex items-center gap-1">
+                                      <button type="button" onClick={() => updateSegRange(seg.id, seg.start - 0.5, seg.end)} className="px-1.5 py-0.5 rounded border border-[#e5e7eb] bg-white text-[10px]">-0.5s</button>
+                                      <button type="button" onClick={() => updateSegRange(seg.id, seg.start + 0.5, seg.end)} className="px-1.5 py-0.5 rounded border border-[#e5e7eb] bg-white text-[10px]">+0.5s</button>
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={Math.max(0.5, seg.end - 2)}
+                                    step={0.5}
+                                    value={seg.start}
+                                    onChange={(e) => updateSegRange(seg.id, Number(e.target.value), seg.end)}
+                                    className="w-full accent-[#0f172a]"
+                                  />
+                                </div>
+
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between text-[#475569]">
+                                    <span>End: <strong className="font-mono text-[#0f172a]">{formatTime(seg.end)}</strong></span>
+                                    <div className="flex items-center gap-1">
+                                      <button type="button" onClick={() => updateSegRange(seg.id, seg.start, seg.end - 0.5)} className="px-1.5 py-0.5 rounded border border-[#e5e7eb] bg-white text-[10px]">-0.5s</button>
+                                      <button type="button" onClick={() => updateSegRange(seg.id, seg.start, seg.end + 0.5)} className="px-1.5 py-0.5 rounded border border-[#e5e7eb] bg-white text-[10px]">+0.5s</button>
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={Math.min(activeProject.duration, seg.start + 2)}
+                                    max={Math.max(2, activeProject.duration)}
+                                    step={0.5}
+                                    value={seg.end}
+                                    onChange={(e) => updateSegRange(seg.id, seg.start, Number(e.target.value))}
+                                    className="w-full accent-[#0f172a]"
+                                  />
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#e2e8f0]">
+                                  <span className="text-[#475569] font-semibold">Speed</span>
+                                  <div className="flex items-center gap-1">
+                                    {[1, 1.15, 1.25].map((sp) => (
+                                      <button
+                                        key={sp}
+                                        type="button"
+                                        onClick={() => updateSegPolish(seg.id, { speed: sp })}
+                                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                                          (seg.polish?.speed ?? 1) === sp
+                                            ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                            : "bg-white text-[#475569] border-[#e5e7eb]"
+                                        }`}
+                                      >
+                                        {sp}×
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[#475569] font-semibold">Look</span>
+                                  <div className="flex items-center gap-1">
+                                    {(
+                                      [
+                                        ["Clean", { look: "none", contrast: 100, saturation: 100 }],
+                                        ["Vivid", { look: "none", contrast: 112, saturation: 122 }],
+                                        ["Warm", { look: "sepia", contrast: 105, saturation: 105 }],
+                                        ["B&W", { look: "mono", contrast: 110, saturation: 100 }],
+                                      ] as Array<[string, { look: Look; contrast: number; saturation: number }]>
+                                    ).map(([lbl, cfg]) => {
+                                      const active =
+                                        (seg.polish?.look ?? "none") === cfg.look &&
+                                        (seg.polish?.contrast ?? 100) === cfg.contrast;
+                                      return (
+                                        <button
+                                          key={lbl}
+                                          type="button"
+                                          onClick={() => updateSegPolish(seg.id, cfg)}
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                            active
+                                              ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                              : "bg-white text-[#475569] border-[#e5e7eb]"
+                                          }`}
+                                        >
+                                          {lbl}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateSegPolish(seg.id, { fade: !seg.polish?.fade })}
+                                    className={`flex-1 py-1 rounded-lg border text-[10px] font-semibold ${
+                                      seg.polish?.fade ? "bg-[#0f172a] text-white border-[#0f172a]" : "bg-white text-[#475569] border-[#e5e7eb]"
+                                    }`}
+                                  >
+                                    {seg.polish?.fade ? "Fade On ✓" : "Smooth Fade"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSegPolish(seg.id, { volume: (seg.polish?.volume ?? 100) > 105 ? 100 : 135 })
+                                    }
+                                    className={`flex-1 py-1 rounded-lg border text-[10px] font-semibold ${
+                                      (seg.polish?.volume ?? 100) > 105
+                                        ? "bg-[#0f172a] text-white border-[#0f172a]"
+                                        : "bg-white text-[#475569] border-[#e5e7eb]"
+                                    }`}
+                                  >
+                                    {(seg.polish?.volume ?? 100) > 105 ? "Voice Boost ✓" : "Boost Audio"}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Live Pro Caption Studio (Preset, Font, Position, Size, Wrap & Colors) */}
                             {activeProject.config.captionsEnabled && (
-                              <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-2 space-y-1.5 text-[10.5px]">
+                              <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-2 space-y-2 text-[10.5px]">
                                 <div className="flex items-center justify-between gap-1.5">
                                   <span className="font-semibold text-[#475569]">Caption size</span>
                                   <div className="flex items-center gap-0.5 rounded-lg bg-white border border-[#e5e7eb] p-0.5">
@@ -1865,6 +2192,86 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                                       >
                                         {w}w
                                       </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                {/* Style + Font + Position row */}
+                                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[#e2e8f0]">
+                                  <select
+                                    aria-label="Caption preset style"
+                                    value={activeProject.config.captionStyle.preset}
+                                    onChange={(e) => {
+                                      const found = CAPTION_PRESETS.find((p) => p.id === e.target.value);
+                                      if (found) {
+                                        updateProjectCaptionStyle({
+                                          ...found.patch,
+                                          size: activeProject.config.captionStyle.size,
+                                          maxWordsPerLine: activeProject.config.captionStyle.maxWordsPerLine,
+                                          enabled: true,
+                                        });
+                                      }
+                                    }}
+                                    className="w-full rounded-lg border border-[#e5e7eb] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#0f172a] outline-none"
+                                  >
+                                    {CAPTION_PRESETS.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    aria-label="Caption font"
+                                    value={activeProject.config.captionStyle.font}
+                                    onChange={(e) => updateProjectCaptionStyle({ font: e.target.value as CaptionFontId })}
+                                    className="w-full rounded-lg border border-[#e5e7eb] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#0f172a] outline-none"
+                                  >
+                                    {CAPTION_FONTS.map((f) => (
+                                      <option key={f.id} value={f.id}>
+                                        {f.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <div className="flex items-center gap-0.5 rounded-lg bg-white border border-[#e5e7eb] p-0.5">
+                                    {(
+                                      [
+                                        ["Top", 0.22],
+                                        ["Mid", 0.52],
+                                        ["Bot", 0.78],
+                                      ] as const
+                                    ).map(([lbl, yPos]) => (
+                                      <button
+                                        key={lbl}
+                                        type="button"
+                                        onClick={() => updateProjectCaptionStyle({ y: yPos })}
+                                        className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                          Math.abs(activeProject.config.captionStyle.y - yPos) < 0.1
+                                            ? "bg-[#0f172a] text-white"
+                                            : "text-[#475569] hover:bg-[#f1f5f9]"
+                                        }`}
+                                      >
+                                        {lbl}
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  <div className="flex items-center gap-1">
+                                    {["#facc15", "#ffffff", "#34d399", "#fb7185", "#38bdf8"].map((c) => (
+                                      <button
+                                        key={c}
+                                        type="button"
+                                        aria-label={`Highlight ${c}`}
+                                        onClick={() => updateProjectCaptionStyle({ highlightColor: c })}
+                                        className={`w-4 h-4 rounded-full border ${
+                                          activeProject.config.captionStyle.highlightColor.toLowerCase() === c
+                                            ? "ring-2 ring-[#0f172a]"
+                                            : "border-[#cbd5e1]"
+                                        }`}
+                                        style={{ backgroundColor: c }}
+                                      />
                                     ))}
                                   </div>
                                 </div>
@@ -2065,9 +2472,29 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
 
                     {/* Transcript / Editable Lyrics Section */}
                     <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-[14px] font-bold text-[#0f172a]">Transcript / Lyrics</h3>
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {clipCues.length > 0 && (
+                            <>
+                              <button
+                                type="button"
+                                title="Show captions 0.3s earlier"
+                                onClick={() => nudgeSegCues(seg, -0.3)}
+                                className="px-2 py-1 rounded-lg text-[10.5px] font-mono font-semibold text-[#475569] bg-[#f8fafc] border border-[#e5e7eb] hover:bg-[#f1f5f9]"
+                              >
+                                -0.3s
+                              </button>
+                              <button
+                                type="button"
+                                title="Show captions 0.3s later"
+                                onClick={() => nudgeSegCues(seg, 0.3)}
+                                className="px-2 py-1 rounded-lg text-[10.5px] font-mono font-semibold text-[#475569] bg-[#f8fafc] border border-[#e5e7eb] hover:bg-[#f1f5f9]"
+                              >
+                                +0.3s
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={() => {

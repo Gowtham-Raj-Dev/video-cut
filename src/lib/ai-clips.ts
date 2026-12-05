@@ -599,12 +599,17 @@ export function findViralClips(
         j++;
       }
 
-      const end = Math.min(endBound, sortedCues[j].end + 0.25);
+      let end = Math.min(endBound, sortedCues[j].end + 0.25);
+      // Never output a tiny 3-second clip when the source video has room to extend cleanly around the hook
+      const minAcceptable = Math.min(rangeSpan, Math.max(12, minLen * 0.65));
+      if (end - start < minAcceptable) {
+        end = Math.min(endBound, start + Math.min(rangeSpan, resolvedLen));
+      }
       const len = end - start;
-      if (len < minLen && j < sortedCues.length - 1) continue;
+      if (len < minAcceptable) continue;
 
-      const slice = sortedCues.slice(i, j + 1);
-      const scored = scoreWindow(candidates.length, slice, start, end, startBound, rangeSpan, energy, "best", opts.language, opts.sourceTitle);
+      const slice = sortedCues.filter((c) => c.end > start + 0.05 && c.start < end - 0.05);
+      const scored = scoreWindow(candidates.length, slice.length ? slice : sortedCues.slice(i, j + 1), start, end, startBound, rangeSpan, energy, "best", opts.language, opts.sourceTitle);
       candidates.push({ id: `v_${i}_${j}`, start, end, slice, score: scored.score });
     }
 

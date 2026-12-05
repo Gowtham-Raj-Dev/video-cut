@@ -32,6 +32,7 @@ import {
   syncWordsTiming,
 } from "@/lib/subtitles";
 import { formatTime, formatTimeWithMs } from "@/lib/formatters";
+import { KLAP_AFFILIATE_URL } from "@/lib/site";
 
 const TEXT_COLORS = ["#ffffff", "#fde047", "#4ade80", "#22d3ee", "#f472b6", "#fb7185", "#000000"];
 const ANIMATIONS: { id: CaptionAnimation; label: string }[] = [
@@ -213,7 +214,15 @@ export function CaptionsPanel({
               <span className="font-display text-xs font-bold text-[color:var(--fg)]">AI Auto-Read & Caption</span>
             </div>
             <p className="text-[11px] text-[color:var(--muted)] leading-relaxed">
-              Automatically listens to your video&apos;s selected audio track and generates word-synced Klap captions.
+              Automatically listens to your video&apos;s selected audio track and generates word-synced Klap captions.{" "}
+              <a
+                href={KLAP_AFFILIATE_URL}
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                className="underline font-semibold text-[color:var(--fg)]"
+              >
+                Try Klap.app for studio cloud accuracy ↗
+              </a>
             </p>
 
             <div className="space-y-1.5">

@@ -5,6 +5,7 @@ import { HowItWorksSection } from "@/components/HowItWorksSection";
 import { FaqSection } from "@/components/FaqSection";
 import { UTubeFlowSection } from "@/components/UTubeFlowSection";
 import { KlapProSection } from "@/components/KlapProSection";
+import { KlapHomePopup } from "@/components/KlapHomePopup";
 import { GuideVideoSection } from "@/components/GuideVideoSection";
 import { JsonLd } from "@/components/JsonLd";
 import type { FaqItem } from "@/lib/content";
@@ -125,6 +126,7 @@ export function VideoCutLanding({
         <HowItWorksSection />
         <FaqSection faqs={faqs} />
       </div>
+      <KlapHomePopup />
     </div>
   );
 }

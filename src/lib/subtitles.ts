@@ -30,7 +30,19 @@ export type CaptionPresetId =
   | "dark-pill"
   | "red-impact"
   | "bebas-tall"
-  | "titan-bubble";
+  | "titan-bubble"
+  | "gold-cinema"
+  | "neon-mint"
+  | "electric-blue"
+  | "coral-punch"
+  | "emerald-pop"
+  | "violet-neon"
+  | "amber-pill"
+  | "retro-typewriter"
+  | "podcast-clean"
+  | "frost-pill"
+  | "cyber-lime"
+  | "crimson-glow";
 
 export type CaptionFontId =
   | "montserrat"
@@ -305,7 +317,7 @@ export const CAPTION_PRESETS: CaptionPresetMeta[] = [
     patch: {
       preset: "titan-bubble",
       font: "titan",
-      size: 5.0,
+      size: 4.4,
       uppercase: true,
       color: "#ffffff",
       highlightColor: "#fb923c",
@@ -313,6 +325,215 @@ export const CAPTION_PRESETS: CaptionPresetMeta[] = [
       bgOpacity: 0,
       strokeWidth: 0.24,
       animation: "pop",
+    },
+  },
+  {
+    id: "gold-cinema",
+    label: "Gold Cinema",
+    hint: "Warm luxury gold",
+    badge: "✨",
+    patch: {
+      preset: "gold-cinema",
+      font: "playfair",
+      size: 3.8,
+      uppercase: false,
+      color: "#fefce8",
+      highlightColor: "#fbbf24",
+      bgColor: "#000000",
+      bgOpacity: 0.45,
+      strokeWidth: 0.14,
+      animation: "glow",
+    },
+  },
+  {
+    id: "neon-mint",
+    label: "Neon Mint",
+    hint: "Fresh mint highlight",
+    badge: "⚡",
+    patch: {
+      preset: "neon-mint",
+      font: "rubik",
+      size: 4.0,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#34d399",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.2,
+      animation: "pop",
+    },
+  },
+  {
+    id: "electric-blue",
+    label: "Electric Blue",
+    hint: "Royal blue karaoke pill",
+    patch: {
+      preset: "electric-blue",
+      font: "poppins",
+      size: 3.8,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#ffffff",
+      bgColor: "#2563eb",
+      bgOpacity: 0.96,
+      strokeWidth: 0.14,
+      animation: "pill",
+    },
+  },
+  {
+    id: "coral-punch",
+    label: "Coral Punch",
+    hint: "Coral pop highlight",
+    badge: "⚡",
+    patch: {
+      preset: "coral-punch",
+      font: "bricolage",
+      size: 4.0,
+      uppercase: false,
+      color: "#fff7ed",
+      highlightColor: "#fb7185",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.2,
+      animation: "pop",
+    },
+  },
+  {
+    id: "emerald-pop",
+    label: "Emerald Box",
+    hint: "Green active pill",
+    patch: {
+      preset: "emerald-pop",
+      font: "montserrat",
+      size: 3.8,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#ffffff",
+      bgColor: "#059669",
+      bgOpacity: 0.96,
+      strokeWidth: 0.14,
+      animation: "pill",
+    },
+  },
+  {
+    id: "violet-neon",
+    label: "Violet Glow",
+    hint: "Purple creator glow",
+    badge: "⚡",
+    patch: {
+      preset: "violet-neon",
+      font: "syne",
+      size: 4.0,
+      uppercase: true,
+      color: "#f5f3ff",
+      highlightColor: "#c084fc",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.18,
+      animation: "glow",
+    },
+  },
+  {
+    id: "amber-pill",
+    label: "Amber Pill",
+    hint: "Warm orange pill",
+    patch: {
+      preset: "amber-pill",
+      font: "oswald",
+      size: 4.2,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#0f172a",
+      bgColor: "#f59e0b",
+      bgOpacity: 0.96,
+      strokeWidth: 0,
+      animation: "pill",
+    },
+  },
+  {
+    id: "retro-typewriter",
+    label: "Typewriter",
+    hint: "Word-by-word reveal",
+    patch: {
+      preset: "retro-typewriter",
+      font: "space",
+      size: 3.6,
+      uppercase: false,
+      color: "#f8fafc",
+      highlightColor: "#38bdf8",
+      bgColor: "#0f172a",
+      bgOpacity: 0.85,
+      strokeWidth: 0,
+      animation: "typewriter",
+    },
+  },
+  {
+    id: "podcast-clean",
+    label: "Podcast Clean",
+    hint: "Soft rounded cream",
+    patch: {
+      preset: "podcast-clean",
+      font: "jakarta",
+      size: 3.6,
+      uppercase: false,
+      color: "#fef3c7",
+      highlightColor: "#fcd34d",
+      bgColor: "#09090b",
+      bgOpacity: 0.72,
+      strokeWidth: 0,
+      animation: "pop",
+    },
+  },
+  {
+    id: "frost-pill",
+    label: "Frost Glass",
+    hint: "White pill + cobalt",
+    patch: {
+      preset: "frost-pill",
+      font: "rubik",
+      size: 3.8,
+      uppercase: false,
+      color: "#0f172a",
+      highlightColor: "#ffffff",
+      bgColor: "#0284c7",
+      bgOpacity: 0.94,
+      strokeWidth: 0,
+      animation: "pill",
+    },
+  },
+  {
+    id: "cyber-lime",
+    label: "Cyber Lime",
+    hint: "Electric acid green",
+    badge: "⚡",
+    patch: {
+      preset: "cyber-lime",
+      font: "anton",
+      size: 4.4,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#a3e635",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.22,
+      animation: "pop",
+    },
+  },
+  {
+    id: "crimson-glow",
+    label: "Crimson Glow",
+    hint: "Cinematic red glow",
+    patch: {
+      preset: "crimson-glow",
+      font: "montserrat",
+      size: 4.0,
+      uppercase: true,
+      color: "#ffffff",
+      highlightColor: "#f43f5e",
+      bgColor: "#000000",
+      bgOpacity: 0,
+      strokeWidth: 0.18,
+      animation: "glow",
     },
   },
 ];

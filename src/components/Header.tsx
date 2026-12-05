@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Scissors, Sparkles } from "lucide-react";
-import { SITE, NAV_LINKS } from "@/lib/site";
+import { ExternalLink, Scissors, Sparkles } from "lucide-react";
+import { SITE, NAV_LINKS, KLAP_AFFILIATE_URL } from "@/lib/site";
 
 export function Header() {
   const [scrolled, setScrolled] = useState(false);
@@ -51,6 +51,14 @@ export function Header() {
 
         {/* Actions */}
         <div className="flex items-center gap-2">
+          <a
+            href={KLAP_AFFILIATE_URL}
+            target="_blank"
+            rel="noopener noreferrer sponsored"
+            className="hidden sm:inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[12.5px] font-semibold transition-colors"
+          >
+            Klap AI <ExternalLink className="w-3 h-3" />
+          </a>
           <a href="/cutter/" className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold transition-colors">
             <Sparkles className="w-3.5 h-3.5" />
             Generate
