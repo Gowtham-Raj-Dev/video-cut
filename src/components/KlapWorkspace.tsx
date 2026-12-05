@@ -53,6 +53,7 @@ import {
   saveProject,
 } from "@/lib/project-store";
 import { CaptionStyle, SubtitleCue, exportSrt, newCueId, rechunkCues, syncWordsTiming } from "@/lib/subtitles";
+import { KLAP_AFFILIATE_URL } from "@/lib/site";
 
 const SHOW_LOCAL_SAMPLE = process.env.NODE_ENV !== "production";
 const LOCAL_SAMPLE = "[Toonworld4all] Jackie Chan Adventures S01E01 Remastered 720p HEVC 10bit WEB-DL Multi Audio.mkv";
@@ -206,6 +207,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
   const [batchStatus, setBatchStatus] = useState("");
   const [utubeNote, setUtubeNote] = useState("");
   const [utubeSuggestOpen, setUtubeSuggestOpen] = useState(false);
+  const [klapBannerClosed, setKlapBannerClosed] = useState(false);
 
   // UTubeFlow embed / tab link
   const [embedParent, setEmbedParent] = useState<string | null>(null);
@@ -1373,6 +1375,31 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
               ))}
             </div>
           ) : null}
+
+          {!embedded && (
+            <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0f172a]">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Cloud AI Pro Option
+                </div>
+                <h2 className="font-display text-[15px] font-bold text-[#0f172a]">
+                  Need even more accurate AI video cutting &amp; captions?
+                </h2>
+                <p className="text-[12.5px] text-[#64748b] leading-relaxed">
+                  Try <strong className="text-[#0f172a]">Klap.app</strong> for cloud-powered viral Shorts, studio-grade multi-language captions &amp; dynamic speaker tracking.
+                </p>
+              </div>
+              <a
+                href={KLAP_AFFILIATE_URL}
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                className="h-10 px-4 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+              >
+                Try Klap.app <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          )}
         </div>
       )}
 
@@ -1462,13 +1489,51 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           {aiNotice && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2">
               <span>{aiNotice}</span>
-              <button
-                type="button"
-                onClick={() => setModalOpen(true)}
-                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 shrink-0"
-              >
-                Retry Voice AI
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100"
+                >
+                  Retry Voice AI
+                </button>
+                <a
+                  href={KLAP_AFFILIATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="px-2.5 py-1 rounded-lg bg-[#0f172a] text-white font-semibold hover:bg-[#1e293b] inline-flex items-center gap-1"
+                >
+                  Try Klap.app <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+          )}
+
+          {!embedded && !klapBannerClosed && (
+            <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[12.5px] text-[#334155]">
+                <strong className="text-[#0f172a]">Want studio cloud AI accuracy?</strong>{" "}
+                For ultra-accurate viral AI cuts &amp; animated captions on tough audio, try{" "}
+                <strong className="text-[#0f172a]">Klap.app</strong>.
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={KLAP_AFFILIATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="h-8 px-3 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  Try Klap.app <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setKlapBannerClosed(true)}
+                  aria-label="Dismiss Klap suggestion"
+                  className="w-7 h-7 rounded-lg text-[#64748b] hover:bg-[#e2e8f0] hover:text-[#0f172a] flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -2208,6 +2273,23 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                   className="h-10 px-4 rounded-xl border border-[#e5e7eb] bg-white hover:bg-[#f8fafc] text-[#0f172a] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
                   Open UTubeFlow <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-bold text-[#0f172a]">Need higher cloud AI accuracy?</div>
+                  <div className="text-[11px] text-[#64748b] leading-snug">
+                    Try <strong className="text-[#0f172a]">Klap.app</strong> for studio-grade AI video cutting, songs &amp; viral captions.
+                  </div>
+                </div>
+                <a
+                  href={KLAP_AFFILIATE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="h-8 px-3 rounded-lg border border-[#cbd5e1] bg-white hover:bg-[#f1f5f9] text-[#0f172a] text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+                >
+                  Try Klap <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
 

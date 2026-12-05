@@ -17,6 +17,8 @@ export const SITE = {
   twitter: "@codelove",
 } as const;
 
+export const KLAP_AFFILIATE_URL = "https://klap.app/?via=gowtham";
+
 export const OG_IMAGE = {
   url: "/og-image.png",
   width: 1200,

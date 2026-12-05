@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { CustomSelect } from "@/components/CustomSelect";
 import { AI_LANGUAGES, WhisperModelId, pickDefaultWhisperModel } from "@/lib/ai-transcribe";
+import { KLAP_AFFILIATE_URL } from "@/lib/site";
 import { estimateShortsCount } from "@/lib/ai-clips";
 import { AudioTrackInfo } from "@/lib/audio-detector";
 import { Aspect, Fit, defaultEdit, drawFrame, outputDims } from "@/lib/editor";
@@ -861,6 +862,21 @@ export function CreateShortsModal({
                   ]}
                 />
               </div>
+
+              {provider === "local" && (
+                <p className="text-[10px] text-[#64748b] flex flex-wrap items-center justify-between gap-1">
+                  <span>Need studio cloud AI accuracy for tough audio &amp; captions?</span>
+                  <a
+                    href={KLAP_AFFILIATE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    onClick={(e) => e.stopPropagation()}
+                    className="font-semibold text-[#0f172a] underline hover:opacity-80"
+                  >
+                    Try Klap.app ↗
+                  </a>
+                </p>
+              )}
 
               {(provider === "gemini" || provider === "groq" || provider === "openai") && (
                 <div className="space-y-1">
