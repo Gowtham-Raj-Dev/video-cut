@@ -203,9 +203,9 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: EMBED_BOOT_SCRIPT }} />
       </head>
       <body className="min-h-screen flex flex-col font-sans bg-[color:var(--bg)] text-[color:var(--fg)]">
-        <Script src="https://www.googletagmanager.com/gtag/js?id=G-65L0LB1CJT" strategy="afterInteractive" />
+        <Script src="https://www.googletagmanager.com/gtag/js?id=G-J7DRBBQ79D" strategy="afterInteractive" />
         <Script id="ga4-init" strategy="afterInteractive">
-          {`window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-65L0LB1CJT');`}
+          {`window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-J7DRBBQ79D');`}
         </Script>
         <Script src="https://admin.codelove.in/t.js" strategy="afterInteractive" />
         {ADSENSE_CLIENT ? <AdSenseScript client={ADSENSE_CLIENT} /> : null}
