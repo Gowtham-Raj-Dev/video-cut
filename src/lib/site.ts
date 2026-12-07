@@ -70,6 +70,8 @@ export const FOOTER_LINKS = {
     { label: "Webly – Website Tools", href: "https://webly.codelove.in" },
   { label: "Minisites – Small Website", href: "https://minisites.codelove.in" },
   { label: "Noise Remover", href: "https://noiseremover.codelove.in" },
+  { label: "Audio to Text", href: "https://audiototext.codelove.in" },
+  { label: "Audio Translator", href: "https://audiotranslator.codelove.in" },
   ],
   Legal: [
     { label: "Privacy Policy", href: "/privacy/" },
@@ -95,5 +97,7 @@ export const NETWORK_LINKS: readonly { label: string; href: string; title?: stri
   { label: "Webly – Website Tools", href: "https://webly.codelove.in", title: "Free website tools: analytics, SEO audit & site checks" },
   { label: "Minisites – Small Website", href: "https://minisites.codelove.in", title: "Free small website builder — your own site at minisites.codelove.in/yourname" },
   { label: "Noise Remover", href: "https://noiseremover.codelove.in", title: "Free AI noise remover & audio tools: clean voice, cut, join, convert" },
+  { label: "Audio to Text", href: "https://audiototext.codelove.in", title: "Free audio & video to text with timestamps: Tamil, Tanglish, English" },
+  { label: "Audio Translator", href: "https://audiotranslator.codelove.in", title: "Free Tamil audio & video to English text, subtitles and voice" },
 ];
 
