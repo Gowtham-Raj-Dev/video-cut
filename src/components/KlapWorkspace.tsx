@@ -1608,8 +1608,8 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             </div>
           ) : null}
 
-          {!embedded && (
-            <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {/* Klap promo: shown on the site and inside UTubeFlow alike. */}
+          <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1 min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0f172a]">
                   <Sparkles className="w-3.5 h-3.5" />
@@ -1631,7 +1631,6 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
                 Try Klap.app <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
-          )}
         </div>
       )}
 
@@ -1750,7 +1749,7 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
             </div>
           )}
 
-          {!embedded && !klapBannerClosed && (
+          {!klapBannerClosed && (
             <div className="rounded-2xl border border-[#e5e7eb] bg-[#f8fafc] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="text-[12.5px] text-[#334155]">
                 <strong className="text-[#0f172a]">Want studio cloud AI accuracy?</strong>{" "}
