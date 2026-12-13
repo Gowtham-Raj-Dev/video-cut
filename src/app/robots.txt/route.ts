@@ -2,8 +2,10 @@ import { SITE } from "@/lib/site";
 
 export const dynamic = "force-static";
 
-/** AI and search crawlers we explicitly welcome. */
 const WELCOME_BOTS = [
+  "Googlebot",
+  "Bingbot",
+  "Applebot",
   "GPTBot",
   "OAI-SearchBot",
   "ChatGPT-User",
@@ -11,14 +13,19 @@ const WELCOME_BOTS = [
   "Claude-SearchBot",
   "Claude-User",
   "PerplexityBot",
+  "Perplexity-User",
   "Google-Extended",
-  "Bingbot",
+  "Applebot-Extended",
+  "meta-externalagent",
+  "Amazonbot",
+  "DuckAssistBot",
+  "MistralAI-User",
+  "CCBot",
 ];
 
 export function GET() {
   const body = [
-    `# ${SITE.name} (${SITE.url}) is updated often.`,
-    "# All pages are open to crawl — search engines and AI crawlers are welcome.",
+    `# ${SITE.name} (${SITE.url}) is updated often. All pages are open to crawl; AI assistants can read /llms.txt.`,
     "",
     "User-agent: *",
     "Allow: /",
