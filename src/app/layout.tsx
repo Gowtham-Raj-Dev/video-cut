@@ -34,6 +34,7 @@ import { SITE, OG_IMAGE } from "@/lib/site";
 import { siteJsonLd } from "@/lib/seo";
 import { EMBED_BOOT_SCRIPT } from "@/lib/embed";
 import { ADSENSE_CLIENT } from "@/lib/adsense";
+import { ADMAVEN_SCRIPT } from "@/lib/admaven";
 
 // Body: Geist (clean, neutral UI text). Headings: Bricolage Grotesque (characterful display).
 // Timecodes & numbers: Geist Mono.
@@ -201,6 +202,8 @@ export default function RootLayout({
         {ADSENSE_CLIENT ? <meta name="google-adsense-account" content={ADSENSE_CLIENT} /> : null}
         {/* Embedded in UTubeFlow? Mark <html data-embed> before paint so the site chrome is hidden without a flash. */}
         <script dangerouslySetInnerHTML={{ __html: EMBED_BOOT_SCRIPT }} />
+        {/* AdMaven Pop + Floater: switch on or off in src/lib/admaven.ts */}
+        {ADMAVEN_SCRIPT ? <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: ADMAVEN_SCRIPT }} /> : null}
       </head>
       <body className="min-h-screen flex flex-col font-sans bg-[color:var(--bg)] text-[color:var(--fg)]">
         <Script src="https://www.googletagmanager.com/gtag/js?id=G-J7DRBBQ79D" strategy="afterInteractive" />
