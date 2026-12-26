@@ -107,7 +107,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE.url),
   title: {
     // <=60 chars: fits Google's title width and leads with target head queries
-    default: "Video Cut — Free Video Cutter & YouTube Shorts Cutter",
+    default: "Free Video Cutter Online – Cut & Split Video | CodeLove",
     template: `%s | VideoCut`,
   },
   description: SITE.description,

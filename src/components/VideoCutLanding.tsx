@@ -8,6 +8,7 @@ import { KlapProSection } from "@/components/KlapProSection";
 import { KlapHomePopup } from "@/components/KlapHomePopup";
 import { GuideVideoSection } from "@/components/GuideVideoSection";
 import { JsonLd } from "@/components/JsonLd";
+import { PopularUses } from "@/components/UsePage";
 import type { FaqItem } from "@/lib/content";
 
 export function VideoCutLanding({
@@ -124,6 +125,7 @@ export function VideoCutLanding({
         <KlapProSection />
         <FeaturesSection />
         <HowItWorksSection />
+        <PopularUses />
         <FaqSection faqs={faqs} />
       </div>
       <KlapHomePopup />
