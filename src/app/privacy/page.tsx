@@ -14,7 +14,7 @@ export default function PrivacyPage() {
     <InfoPage
       eyebrow="Legal"
       title="Privacy Policy"
-      updated="November 20, 2026"
+      updated="December 30, 2026"
       intro={`This Privacy Policy explains how ${SITE.name} ("we", "us") at videocut.codelove.in handles information when you use the site. In short: your videos are cut on your own device and are never uploaded to us.`}
       sections={[
         {
@@ -27,8 +27,14 @@ export default function PrivacyPage() {
         {
           heading: "Information we do not collect",
           body: [
-            "Video Cut needs no account, login or personal details.",
+            "Cutting videos needs no account, login or personal details.",
             "We do not collect, sell or share the contents of your videos, because we never receive them.",
+          ],
+        },
+        {
+          heading: "Contact form",
+          body: [
+            "If you send a message from the contact page, we store your name, email address and message in Google Firebase so we can read it and reply. We use it only for that. To have a message deleted, email us.",
           ],
         },
         {
