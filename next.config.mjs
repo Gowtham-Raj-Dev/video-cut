@@ -7,7 +7,8 @@ const nextConfig = {
   output: "export",
   reactStrictMode: true,
   trailingSlash: true,
-  basePath,
+  // INSIDE_BASE_PATH is set only by codelove-parent-domain/scripts/build-inside.mjs, for the copy at codelove.in/products/videocut/.
+  basePath: process.env.INSIDE_BASE_PATH || basePath,
   images: {
     unoptimized: true,
   },
