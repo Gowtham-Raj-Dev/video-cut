@@ -30,7 +30,6 @@ import {
 } from "lucide-react";
 import { CreateShortsModal } from "@/components/CreateShortsModal";
 import { appAlert, appConfirm } from "@/components/CustomDialog";
-import { KlapHomePopup } from "@/components/KlapHomePopup";
 import { ShortPreviewPlayer } from "@/components/ShortPreviewPlayer";
 import { VideoEditor, VideoEditorSeed } from "@/components/VideoEditor";
 import { detectAutoReframePan, detectSpeakerTrack, findViralClips, viralClipsToSegs } from "@/lib/ai-clips";
@@ -2898,7 +2897,6 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
           document.body,
         )}
 
-      {fullPage && <KlapHomePopup suppressed={embedded || generating || modalOpen || utubeSuggestOpen} />}
     </div>
   );
 }
