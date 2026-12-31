@@ -1343,18 +1343,14 @@ export function KlapWorkspace({ fullPage = false }: KlapWorkspaceProps) {
       {fullPage && !embedded && (
         <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-sm border-b border-[#f1f5f9]">
           <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-            <button
-              type="button"
-              onClick={() => setView("videos")}
-              className="flex items-center gap-2 sm:gap-2.5 text-left shrink-0"
-            >
+            <a href="/" aria-label="VideoCut home" className="flex items-center gap-2 sm:gap-2.5 text-left shrink-0">
               <span className="w-8 h-8 rounded-lg bg-[#0f172a] text-white flex items-center justify-center shrink-0">
                 <Scissors className="w-4 h-4" />
               </span>
               <span className="font-display font-bold text-[16px] sm:text-[18px] tracking-tight text-[#0f172a]">
                 VideoCut
               </span>
-            </button>
+            </a>
 
             <nav className="hidden sm:flex items-center gap-6 text-[13.5px] font-medium text-[#64748b]">
               <button
